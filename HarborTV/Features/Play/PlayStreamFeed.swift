@@ -89,12 +89,19 @@ final class PlayStreamFeed {
         return offered.contains { language in wanted.contains { language.lowercased().hasPrefix($0.lowercased()) } }
     }
 
-    /// Starts without a wait: a direct link, a torrent a debrid service holds, or the streaming server when that is
-    /// the only way the user plays torrents.
+    /// Starts without a wait: a direct link, a torrent a debrid service holds, or any torrent when
+    /// there is no debrid service and the viewer plays them another way.
     func isInstant(_ stream: RankedStream) -> Bool {
         guard stream.playability.isPlayable else { return false }
         if stream.isCached || !stream.isTorrent { return true }
         return preferences.activeDebrids.isEmpty && preferences.canStreamTorrents
+    }
+
+    /// Whether auto-play may try it. Real-Debrid and AllDebrid no longer tell beforehand which torrents they hold, so
+    /// there it finds out by asking for the file, and goes on to the next one when it isn't there.
+    func mayStart(_ stream: RankedStream) -> Bool {
+        isInstant(stream) || (stream.playability.isPlayable
+            && preferences.activeDebrids.contains { !$0.supportsCacheCheck && stream.facts.cached[$0] != false })
     }
 
     /// Whether auto-play may act on `candidates` (best first) now. Call it again as time passes: several of

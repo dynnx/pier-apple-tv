@@ -72,7 +72,7 @@ struct VideoSitesRoomView: View {
                     if abilities?.search == true || abilities?.channels == true { search(site) }
                     VideoSiteFeedView(site: site, feed: feed, empty: query.isEmpty ? (abilities?.home == false ? "This site has no front page. Search it instead." : "The site has nothing to show here.") : "Nothing found.") { attempt += 1 }
                 } else {
-                    StatusView(symbol: "play.rectangle.on.rectangle", title: "No video sites", message: "Add one from a link in Extensions.", actionTitle: "Open Extensions") { navigate(.mangaExtensions) }
+                    StatusView(symbol: "play.rectangle.on.rectangle", title: "No video sites", message: "Choose one from the community list.", actionTitle: "Add a site") { navigate(.communityAddons(.sites)) }
                 }
             }
             .padding(.top, 40)
@@ -103,7 +103,7 @@ struct VideoSitesRoomView: View {
                     }
                 }
                 Chip(title: "Site settings", symbol: "gearshape") { navigate(.videoSiteSettings(site.id)) }
-                Chip(title: "Add a site", symbol: "plus") { navigate(.mangaExtensions) }
+                Chip(title: "Add a site", symbol: "plus") { navigate(.communityAddons(.sites)) }
             }
             .padding(.horizontal, Metrics.gutter)
             .padding(.vertical, 14)

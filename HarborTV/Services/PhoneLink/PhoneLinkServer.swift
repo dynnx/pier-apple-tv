@@ -365,7 +365,7 @@ final class PhoneLinkServer {
             guard let pendingText else { return .failure("The TV is not waiting for text. Choose Type on phone next to a field first.") }
             // A stale page must not fill a field it was not asked about.
             if let id = body["id"] as? String, id != pendingText.id { return .failure("The TV moved on. Try again.") }
-            guard let raw = body["text"] as? String, raw.count <= 8192 else { return .failure("Type something first.") }
+            guard let raw = body["text"] as? String, raw.count <= 60_000 else { return .failure("Type something first.") }
             let text = raw.trimmingCharacters(in: .newlines)
             guard !text.isEmpty else { return .failure("Type something first.") }
             finishText(text)

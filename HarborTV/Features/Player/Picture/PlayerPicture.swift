@@ -1,8 +1,8 @@
 import Foundation
 
-// Picture dials and "smart picture", after the desktop app's smart-picture-plan.ts. The desktop's upscaler packs
-// (Anime4K, FSRCNNX), RTX and SVP need downloaded files or a PC graphics card, so this keeps to what mpv's own
-// renderer and one small sharpening shader can do on an Apple TV.
+// Picture dials and "smart picture", after the desktop app's smart-picture-plan.ts. The desktop's larger
+// upscalers (FSRCNNX, NNEDI3), RTX and SVP need a PC graphics card, so this keeps to what mpv's own renderer and one
+// small sharpening shader can do on an Apple TV. Anime4K has its own file (PlayerAnime4K.swift).
 
 /// The viewer's picture dials. Everything at 0 leaves the video as it is.
 struct PlayerPicture: Codable, Hashable {
@@ -135,6 +135,8 @@ struct PlayerPictureOrders: Equatable {
     var picture = PlayerPicture()
     /// Renderer settings that smart picture turns on; the engine puts the old values back when they leave.
     var renderer: [String: String] = [:]
+    /// Full paths of the Anime4K shaders to run, in order.
+    var shaders: [String] = []
 }
 
 enum PlayerSmartPlan {

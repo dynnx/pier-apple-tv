@@ -12,14 +12,24 @@ enum PlayerDebugRoutes {
         if let section = value("HARBOR_TEST_SETTINGS") {
             after(3) { Navigator.current?.push(.settings(section)) }
         }
-        // `HARBOR_TEST_PICKER=<imdb id>|<title>|<year>` opens the stream picker; with `HARBOR_TEST_HIDDEN=1` also
+        // `HARBOR_TEST_PICKER=<imdb id>|<title>|<year>` opens the stream picker (`|<season>:<episode>` after it for an
+        // episode, `|auto` at the end as with Play on "Best"); with `HARBOR_TEST_HIDDEN=1` also
         // its list of hidden sources.
         if let picker = value("HARBOR_TEST_PICKER") {
-            let parts = picker.components(separatedBy: "|")
-            guard parts.count == 3 else { return }
-            let item = MediaItem(id: parts[0], type: .movie, title: parts[1], year: Int(parts[2]), imdbID: parts[0])
+            var parts = picker.components(separatedBy: "|")
+            let auto = parts.last == "auto"
+            if auto { parts.removeLast() }
+            guard parts.count >= 3 else { return }
+            let place = parts.count > 3 ? parts[3].split(separator: ":").compactMap { Int($0) } : []
+            let item = MediaItem(id: parts[0], type: place.isEmpty ? .movie : .series, title: parts[1], year: Int(parts[2]), imdbID: parts[0].hasPrefix("tt") ? parts[0] : nil)
+            let episodes = place.count == 2 ? (1...5).map { Episode(id: parts[0].hasPrefix("tt") ? "\(parts[0]):\(place[0]):\($0)" : "\(parts[0]):\($0)", title: "Episode \($0)", season: place[0], number: $0) } : []
+            let episode = place.count == 2 ? episodes.first { $0.number == place[1] } : nil
             after(5) {
-                if value("HARBOR_TEST_HIDDEN") == nil { Navigator.current?.push(.streams(item)); return }
+                if value("HARBOR_TEST_HIDDEN") == nil {
+                    if auto { PlayIntent.requestAutoPlay(item, episode) }
+                    Navigator.current?.push(.streams(item, episode: episode, episodes: episodes))
+                    return
+                }
                 let model = StreamPickerModel(item: item, episode: nil, episodes: [], autoPlay: false)
                 model.start()
                 Navigator.current?.push(Route(id: "hidden") { StreamHiddenView(model: model) })
@@ -52,6 +62,7 @@ enum PlayerDebugRoutes {
             case "hide": controls.hide()
             case "look": if let look = PlayerPictureLook.all.first(where: { $0.id == to }) { session.setPicture(look.picture) }
             case "smart": session.setSmartPicture(PlayerSmartPicture(rawValue: to) ?? .off)
+            case "anime4k": session.setAnime4K(PlayerAnime4K(rawValue: to) ?? .off)
             case "subtitle": session.selectSubtitle(session.state.subtitleTracks.first { $0.id == Int(number) })
             case "second": session.selectSecondarySubtitle(session.state.subtitleTracks.first { $0.id == Int(number) })
             case "placement": session.setSecondSubtitlePlacement(PlayerSecondSubtitlePlacement(rawValue: to) ?? .top)

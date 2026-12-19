@@ -8,6 +8,8 @@ struct PlayerFailure: Equatable {
     var detail: String?
     /// True when other streams may exist for this title, so "Try another stream" is worth offering.
     var canTryAnotherStream: Bool
+    /// The video in YouTube's own app, when that is where this came from.
+    var youtubeID: String? = nil
 }
 
 /// The card offering the next episode near the end.
@@ -78,6 +80,8 @@ final class PlayerSession {
     /// Picture dials and smart picture (PlayerSession+Picture.swift).
     var picture: PlayerPicture
     var smartPicture: PlayerSmartPicture
+    /// The Anime4K mode picked while this video plays; nil follows the settings.
+    var anime4KPicked: PlayerAnime4K?
     @ObservationIgnored var appliedPicture: PlayerPictureOrders?
     @ObservationIgnored var pictureGuard = PlayerPictureGuard()
     /// Episodes that started by themselves since the viewer last touched the remote.
@@ -118,6 +122,8 @@ final class PlayerSession {
     @ObservationIgnored var liveRetries = 0
     @ObservationIgnored var failingOver = false
     @ObservationIgnored var resumeAfterBackground = false
+    /// Where a torrent plays from after the app slept, when that is not `request.url` any more.
+    @ObservationIgnored var movedURL: URL?
     @ObservationIgnored var matchedDisplayFor: String?
     @ObservationIgnored var tickTask: Task<Void, Never>?
     @ObservationIgnored var retryTask: Task<Void, Never>?
@@ -170,6 +176,7 @@ final class PlayerSession {
         guard !didStart else { return }
         didStart = true
         TogetherPlayerLink.attach(self)
+        TorrentEngine.shared.playerOpened(request)
         PlaybackMonitor.shared.attach(self)
         startEngine(at: nil, resolveResume: true)
         loadSubtitleOffers()
@@ -247,7 +254,7 @@ final class PlayerSession {
         openedAt = Date()
         // A few seconds in is not worth resuming (use-resume-autosave.ts MIN_POSITION_SEC).
         pendingStart = position.flatMap { $0 >= 5 ? $0 : nil }
-        var options = PlayerLoadOptions(url: request.url, headers: request.headers, startAt: pendingStart, isLive: isLive)
+        var options = PlayerLoadOptions(url: movedURL ?? request.url, headers: request.headers, startAt: pendingStart, isLive: isLive)
         options.highBitrate = PlayerSession.isHighBitrate(request)
         options.audioURL = request.audioURL
         options.parts = request.parts
@@ -283,6 +290,7 @@ final class PlayerSession {
         seekPreviews.discard()
         engine?.shutdown()
         engine = nil
+        TorrentEngine.shared.playerClosed(request)
         PlayerPiP.shared.sessionStopped(self)
         PlaybackMonitor.shared.sessionStopped(self, replacing: reason == .replacing)
         soundSync.stop()
@@ -331,11 +339,27 @@ final class PlayerSession {
                     // A paused live stream is stale; rejoin at the live edge.
                     if case .failed = self.phase { return }
                     self.open(at: nil)
+                } else if TorrentEngine.shared.serves(self.request) {
+                    self.wakeTorrent(resume: self.resumeAfterBackground)
                 } else if self.resumeAfterBackground {
                     engine.setPaused(false)
                 }
             }
         })
+    }
+
+    private func wakeTorrent(resume: Bool) {
+        Task { [weak self] in
+            guard let request = self?.request else { return }
+            let address = await TorrentEngine.shared.addressAfterSleep(request)
+            guard let self, !self.stopped else { return }
+            if let address {
+                self.movedURL = address
+                if case .failed = self.phase { return }
+                self.open(at: self.lastGoodPosition > 0 ? self.lastGoodPosition : self.pendingStart)
+            }
+            self.engine?.setPaused(!resume)
+        }
     }
 
     // MARK: Engine events
@@ -408,8 +432,10 @@ final class PlayerSession {
             return
         case .opening:
             let waited = now.timeIntervalSince(openedAt)
-            let stallWait = AppSettings.shared[.playerStallWait]
-            if waited >= 45 {
+            // A torrent first has to find people who share it.
+            let isTorrent = TorrentEngine.shared.serves(request)
+            let stallWait = isTorrent ? 0 : AppSettings.shared[.playerStallWait]
+            if waited >= (isTorrent ? 90 : 45) {
                 // Nothing after 45 s is a dead source, not a slow one (NEVER_STARTED_CEILING_MS).
                 if isLive || everPlayed { recover("The stream did not start.") } else { startupTimedOut() }
             } else if !isLive, !everPlayed, !failingOver, stallWait > 0, waited >= Double(min(120, max(5, stallWait))),
@@ -426,7 +452,7 @@ final class PlayerSession {
             if state.pausedForCache, !state.paused {
                 if let since = bufferingSince {
                     // A live channel that froze comes back by opening it again, not by waiting.
-                    if now.timeIntervalSince(since) >= (isLive ? 12 : 45) {
+                    if now.timeIntervalSince(since) >= (isLive ? 12 : TorrentEngine.shared.serves(request) ? 120 : 45) {
                         bufferingSince = nil
                         recover("The stream stopped sending data.")
                         return
@@ -502,6 +528,9 @@ final class PlayerSession {
             }
             liveRetries += 1
             reopen(after: liveRetries > 1 ? 4 : 1, at: nil)
+        } else if everPlayed, request.kind == .trailer, request.youtubeID != nil {
+            // YouTube stopped giving the file. Asking again gets the same answer.
+            fail(title: "YouTube only gives the first part", detail: "The rest plays in YouTube's own app.", canTryAnother: false)
         } else if everPlayed {
             guard midRetries < 2 else {
                 fail(title: "Playback stopped", detail: message, canTryAnother: true)
@@ -546,7 +575,9 @@ final class PlayerSession {
         retryTask?.cancel()
         engine?.setPaused(true)
         let offer = canTryAnother && request.kind == .video && request.item != nil
-        phase = .failed(PlayerFailure(title: title, detail: PlayerSession.readable(detail), canTryAnotherStream: offer))
+        let video = request.youtubeSource
+        let reason = video == nil || everPlayed ? PlayerSession.readable(detail) : "This link didn't work. The video plays in YouTube's own app."
+        phase = .failed(PlayerFailure(title: title, detail: reason, canTryAnotherStream: offer, youtubeID: video))
     }
 
     /// The first line of mpv's error text, which is the part a viewer can act on.
@@ -674,7 +705,7 @@ final class PlayerSession {
         guard busyChoiceID == nil, !choice.isCurrent else { return }
         busyChoiceID = choice.id
         Task { [weak self] in
-            let resolved = try? await choice.resolve()
+            let resolved = try? await (choice.resolveByHand ?? choice.resolve)()
             guard let self, !self.stopped else { return }
             self.busyChoiceID = nil
             guard var next = resolved else {

@@ -6,6 +6,13 @@ import Observation
 @Observable
 final class AddonsBrowseState {
     var category: String?
+    /// What the lists made for other apps are asked. Its text is `query`.
+    var wish = CommunityWish()
+    /// How many of those were found, or nil while they are still being read.
+    var foreignCount: Int?
+    /// Stremio's directory only has films, shows and anime.
+    var asksStremio: Bool { wish.kind == nil || wish.kind == .video || wish.kind == .anime }
+    private var slug: String? { wish.kind == .anime ? "anime" : category }
     var query = ""
     var sort: AddonCatalogIndex.Sort = .stars
     private(set) var addons: [AddonSummary] = []
@@ -18,7 +25,7 @@ final class AddonsBrowseState {
 
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    func key(showAdult: Bool) -> String { "\(category ?? "")|\(trimmedQuery.lowercased())|\(sort.rawValue)|\(showAdult)" }
+    func key(showAdult: Bool) -> String { "\(slug ?? "")|\(trimmedQuery.lowercased())|\(sort.rawValue)|\(showAdult)" }
 
     func select(category slug: String?) {
         category = slug
@@ -54,7 +61,7 @@ final class AddonsBrowseState {
 
     private func fetch(page: Int, showAdult: Bool) async -> (entries: [AddonSummary], total: Int, hasNextPage: Bool) {
         let search = trimmedQuery
-        let result = await AddonCatalogIndex.list(sort: sort, category: category, search: search.isEmpty ? nil : search,
+        let result = await AddonCatalogIndex.list(sort: sort, category: slug, search: search.isEmpty ? nil : search,
                                                   page: page, showAdult: showAdult)
         return (AddonsRoomModel.shared.remember(result.entries), result.total, result.hasNextPage)
     }
@@ -74,6 +81,7 @@ struct AddonsBrowsePane: View {
     @State private var model = AddonsRoomModel.shared
     @State private var settings = AppSettings.shared
     @State private var showsAgeGate = false
+    @FocusState private var searching: Bool
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -81,16 +89,37 @@ struct AddonsBrowsePane: View {
         let categories = model.categories.filter { showAdult || $0.slug != "nsfw" }
         VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
             controls(showAdult: showAdult)
-            categoryChips(categories)
-            results(showAdult: showAdult)
+            if !MangaExtensions.isBlocked { CommunityKindChips(kind: $state.wish.kind) }
+            if state.asksStremio {
+                if state.wish.kind != .anime { categoryChips(categories) }
+            }
+            // A category is Stremio's own, so the other lists have nothing to say about it.
+            if !MangaExtensions.isBlocked, state.category == nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("For other apps").font(.harborRowTitle).foregroundStyle(theme.ink).padding(.horizontal, Metrics.gutter)
+                    CommunityAddonsSection(wish: $state.wish, short: state.asksStremio ? 6 : 12) { state.foreignCount = $0 }
+                    if state.foreignCount == 0 {
+                        Text(state.wish.language == .usual ? "Nothing found in \(state.wish.language.title). Try all languages." : "Nothing found.")
+                            .font(.harborLabel).foregroundStyle(theme.inkMuted).padding(.horizontal, Metrics.gutter)
+                    }
+                }
+            }
+            if state.asksStremio {
+                if !MangaExtensions.isBlocked { Text("For Stremio").font(.harborRowTitle).foregroundStyle(theme.ink).padding(.horizontal, Metrics.gutter) }
+                results(showAdult: showAdult)
+            }
         }
-        .task(id: state.key(showAdult: showAdult)) {
+        // Going back to a kind Stremio has needs its list for what was typed meanwhile.
+        .task(id: "\(state.asksStremio)|" + state.key(showAdult: showAdult)) {
             // Typing fires a request per keystroke otherwise.
+            guard state.asksStremio else { return }
             if !state.trimmedQuery.isEmpty { try? await Task.sleep(for: .milliseconds(450)) }
             guard !Task.isCancelled else { return }
             await state.reload(showAdult: showAdult)
         }
         .task { await model.loadDiscover() }
+        .onChange(of: state.query, initial: true) { _, text in state.wish.text = text }
+        .onChange(of: state.wish.kind) { _, kind in if kind != nil { state.select(category: nil) } }
         .onChange(of: showAdult) { _, now in
             if !now, state.category == "nsfw" { state.select(category: nil) }
         }
@@ -105,17 +134,21 @@ struct AddonsBrowsePane: View {
             HStack(spacing: 14) {
                 Image(systemName: "magnifyingglass").font(.system(size: 26, weight: Studio.on ? .regular : .semibold)).foregroundStyle(theme.addonHintInk)
                 TextField("Search addons", text: $state.query)
+                    .focused($searching)
                     .font(.harborLabel)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
             }
             .frame(maxWidth: 720)
             if !state.trimmedQuery.isEmpty {
-                Button { state.query = "" } label: { Label("Clear", systemImage: "xmark") }
+                // The button goes away with the words, so the focus goes back to the field first.
+                Button { searching = true; state.query = "" } label: { Label("Clear", systemImage: "xmark") }
                     .buttonStyle(HarborButtonStyle(.ghost, compact: true))
             }
             Spacer(minLength: 20)
-            if Studio.on {
+            if !state.asksStremio {
+                EmptyView()
+            } else if Studio.on {
                 StudioSegments(options: [(.stars, "Most starred"), (.createdAt, "Newest")], selection: $state.sort)
             } else {
                 Chip(title: "Most starred", symbol: "star", selected: state.sort == .stars) { state.sort = .stars }

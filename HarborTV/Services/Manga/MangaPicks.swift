@@ -36,8 +36,7 @@ final class MangaPicks {
     }
 
     private static func listed(_ ids: [String]) -> [Int] {
-        let links = MangaTracking.shared.links
-        return ids.compactMap { links[$0]?.anilistID }
+        ids.compactMap(MangaTracking.shared.anilistID)
     }
 
     private static var taken: Set<Int> {
@@ -50,7 +49,7 @@ final class MangaPicks {
         let library = MangaLibraryStore.shared
         let liked = AniListLibrary.shared.manga.filter { $0.status != .dropped && ($0.score >= 7 || $0.status == .current) }.sorted { $0.score > $1.score }
         var seen = Set<Int>()
-        let followed = library.follows.prefix(6).compactMap { $0.anilistID ?? MangaTracking.shared.links[$0.id]?.anilistID }
+        let followed = library.follows.prefix(6).compactMap { MangaTracking.shared.anilistID($0.id) }
         return Array((listed(library.history.prefix(6).map(\.id)) + followed + liked.prefix(6).map(\.id)).filter { seen.insert($0).inserted }.prefix(10))
     }
 

@@ -389,7 +389,9 @@ final class RemoteServer {
             return .json(403, ["error": "kids", "message": "The Apple TV is on a kids profile, which doesn't take manga from an iPhone."])
         }
         switch action {
-        case "sync": return .json(RemoteManga.sync(body))
+        case "sync":
+            guard let data = try? JSONSerialization.data(withJSONObject: body), let body = LinkValue(data: data) else { return .json(400, ["error": "invalid"]) }
+            return PhoneLinkHTTPResponse(status: 200, contentType: "application/json; charset=utf-8", body: RemoteManga.sync(body).data)
         case "open":
             guard let item = RemoteManga.Item(body) else { return .json(400, ["error": "invalid", "message": "The Apple TV can't look that title up."]) }
             RemoteOpener.shared.open(item)

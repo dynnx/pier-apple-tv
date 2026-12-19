@@ -43,9 +43,11 @@ struct BookReaderView: View {
     private let dismiss: () -> Void
     @Environment(\.theme) private var theme
     @FocusState private var focus: Target?
-    @State private var choosing = false
+    @State private var choosing: Choice?
 
     private enum Target: Hashable { case page, menu(String), entry(Int) }
+    /// The list that is open over the page, named after its button.
+    private enum Choice: String { case contents, voice }
 
     init(session: BookReaderSession, close: @escaping () -> Void) {
         dismiss = close
@@ -71,20 +73,26 @@ struct BookReaderView: View {
         }
         .ignoresSafeArea()
         .defaultFocus($focus, .page)
-        .onPlayPauseCommand { toggleMenu() }
-        .onBack { if choosing { closeContents() } else if model.hudVisible { toggleMenu() } else { dismiss() } }
+        .onPlayPauseCommand { if model.isReadingAloud { model.toggleReadingAloud() } else { toggleMenu() } }
+        .onBack { if choosing != nil { closeList() } else if model.hudVisible { toggleMenu() } else { dismiss() } }
         .onDisappear { model.close() }
+        #if DEBUG
+        .task { await ReadingDebug.drive(model) }
+        #endif
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in model.narrator.pause() }
+        .keepsScreenAwake(while: model.narrator.state == .reading && model.phase == .ready)
         .animation(.easeOut(duration: AppSettings.shared[.reduceMotion] ? 0 : 0.2), value: model.hudVisible)
     }
 
     private func toggleMenu() {
-        choosing = false
+        choosing = nil
         model.hudVisible.toggle()
         focus = model.hudVisible ? .menu("contents") : .page
     }
-    private func closeContents() {
-        choosing = false
-        focus = .menu("contents")
+    private func closeList() {
+        let list = choosing
+        choosing = nil
+        focus = list.map { .menu($0.rawValue) }
     }
 
     /// An invisible button that owns focus while reading, so the remote's directions arrive as move commands.
@@ -122,7 +130,7 @@ struct BookReaderView: View {
                     if case .image(let address) = layout.pages[model.page] {
                         BookPicture(model: model, address: address, part: model.part, ink: ink)
                     } else {
-                        BookPageCanvas(layout: layout, page: model.page)
+                        BookPageCanvas(layout: layout, page: model.page, mark: model.mark, ink: paper.ink)
                     }
                 }
                 .frame(width: column.width, height: column.height)
@@ -137,6 +145,7 @@ struct BookReaderView: View {
             HStack(spacing: 30) {
                 Text(model.currentEntry.map { model.reading.contents[$0].title } ?? model.session.title).lineLimit(1)
                 Spacer()
+                if model.narrator.state == .paused { Text("Reading aloud paused") }
                 if model.pageCount > 0, model.phase == .ready {
                     Text("Page \(model.page + 1) of \(model.pageCount)  ·  \(Int((model.progress * 100).rounded(.down)))%").monospacedDigit()
                 }
@@ -163,15 +172,15 @@ struct BookReaderView: View {
             .padding(.top, Studio.on ? 48 : 60)
             .readerBar(.top)
             Spacer()
-            if choosing { contents } else if Studio.on { VStack(spacing: 0) { place; buttons }.readerBar(.bottom) } else { buttons }
+            if let choosing { list(choosing) } else if Studio.on { VStack(spacing: 0) { place; buttons }.readerBar(.bottom) } else { buttons }
         }
         .background {
             if Studio.on {
-                if choosing { theme.canvas.opacity(0.95).ignoresSafeArea() }
+                if choosing != nil { theme.canvas.opacity(0.95).ignoresSafeArea() }
             } else {
                 LinearGradient(stops: [
-                    .init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(choosing ? 0.85 : 0.2), location: 0.3),
-                    .init(color: .black.opacity(choosing ? 0.85 : 0.2), location: 0.6), .init(color: .black.opacity(0.95), location: 1),
+                    .init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(choosing != nil ? 0.85 : 0.2), location: 0.3),
+                    .init(color: .black.opacity(choosing != nil ? 0.85 : 0.2), location: 0.6), .init(color: .black.opacity(0.95), location: 1),
                 ], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             }
         }
@@ -197,9 +206,10 @@ struct BookReaderView: View {
             HStack(spacing: 20) {
                 if case .failed = model.phase { control("retry", "Try again", "arrow.clockwise") { model.retry(); toggleMenu() } }
                 control("contents", "Chapters", "list.bullet") {
-                    choosing = true
+                    choosing = .contents
                     focus = model.currentEntry.map { .entry($0) }
                 }
+                aloudControls
                 control("back", "Previous", "chevron.left") { step(-1) }.disabled(model.part == 0)
                 control("next", "Next", "chevron.right") { step(1) }.disabled(model.part + 1 >= model.reading.partCount)
                 control("smaller", "Smaller", "textformat.size.smaller") { size(-1) }
@@ -214,6 +224,24 @@ struct BookReaderView: View {
         .scrollClipDisabled()
         .padding(.bottom, Studio.on ? 14 : 40)
         .focusSection()
+    }
+
+    @ViewBuilder
+    private var aloudControls: some View {
+        // With the reading going on, the menu stays open: what is changed here can be heard at once.
+        switch model.narrator.state {
+        case .off: control("aloud", "Read aloud", "speaker.wave.2") { toggleMenu(); model.toggleReadingAloud() }.disabled(model.phase != .ready)
+        case .reading: control("aloud", "Pause", "pause") { model.toggleReadingAloud() }
+        case .paused: control("aloud", "Resume", "play") { model.toggleReadingAloud(); toggleMenu() }
+        }
+        if model.isReadingAloud { control("stop", "Stop reading", "stop") { model.stopReadingAloud(); focus = .menu("aloud") } }
+        control("speed", "Speed: \(BookAloud.label(model.aloud.speed))", "gauge.with.needle") {
+            let speeds = BookAloud.speeds
+            model.aloud.speed = speeds[((speeds.firstIndex(of: model.aloud.speed) ?? 1) + 1) % speeds.count]
+        }
+        control("voice", "Voice: \(BookNarrator.voice(for: model.language, chosen: model.aloud.voices[model.language])?.name ?? "None")", "person.wave.2") {
+            choosing = .voice
+        }
     }
 
     private func control(_ id: String, _ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -237,16 +265,37 @@ struct BookReaderView: View {
         return all[((all.firstIndex(of: value) ?? 0) + 1) % all.count]
     }
 
-    private var contents: some View {
-        let entries = model.reading.contents, current = model.currentEntry
-        return ScrollViewReader { proxy in
+    private struct Line { var title: String; var level = 0; var pick: () -> Void }
+
+    @ViewBuilder
+    private func list(_ choice: Choice) -> some View {
+        switch choice {
+        case .contents:
+            lines(model.reading.contents.map { entry in
+                Line(title: entry.title, level: entry.level) {
+                    model.go(to: entry.part, anchor: entry.anchor)
+                    toggleMenu()
+                }
+            }, current: model.currentEntry)
+        case .voice:
+            let language = model.language, voices = BookNarrator.voices(for: language)
+            let automatic = BookNarrator.voice(for: language, chosen: nil)?.name
+            lines([Line(title: automatic.map { "Automatic (\($0))" } ?? "Automatic") { pickVoice(nil, language) }]
+                  + voices.map { voice in Line(title: BookNarrator.label(voice)) { pickVoice(voice.identifier, language) } },
+                  current: model.aloud.voices[language].flatMap { held in voices.firstIndex { $0.identifier == held } }.map { $0 + 1 } ?? 0)
+        }
+    }
+    private func pickVoice(_ id: String?, _ language: String) {
+        model.aloud.voices[language] = id
+        closeList()
+    }
+
+    private func lines(_ entries: [Line], current: Int?) -> some View {
+        ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(entries.indices, id: \.self) { i in
-                        Button {
-                            model.go(to: entries[i].part, anchor: entries[i].anchor)
-                            toggleMenu()
-                        } label: {
+                        Button(action: entries[i].pick) {
                             ListRowLabel(title: entries[i].title, checked: i == current).padding(.leading, CGFloat(entries[i].level) * 40)
                         }
                         .buttonStyle(ListRowButtonStyle(selected: i == current))
@@ -273,10 +322,15 @@ struct BookReaderView: View {
 private struct BookPageCanvas: UIViewRepresentable {
     let layout: BookLayout
     let page: Int
+    /// The sentence being read aloud.
+    var mark: NSRange?
+    var ink: UIColor
 
     func makeUIView(context: Context) -> Canvas { Canvas() }
     func updateUIView(_ view: Canvas, context: Context) {
-        guard view.layout !== layout || view.page != page else { return }
+        guard view.layout !== layout || view.page != page || view.mark != mark else { return }
+        view.mark = mark
+        view.ink = ink
         view.layout = layout
         view.page = page
         view.setNeedsDisplay()
@@ -285,6 +339,8 @@ private struct BookPageCanvas: UIViewRepresentable {
     final class Canvas: UIView {
         var layout: BookLayout?
         var page = -1
+        var mark: NSRange?
+        var ink = UIColor.white
         override init(frame: CGRect) {
             super.init(frame: frame)
             isOpaque = false
@@ -295,6 +351,11 @@ private struct BookPageCanvas: UIViewRepresentable {
         required init?(coder: NSCoder) { fatalError() }
         override func draw(_ rect: CGRect) {
             guard let context = UIGraphicsGetCurrentContext() else { return }
+            if let mark, let boxes = layout?.boxes(mark, on: page) {
+                context.setFillColor(ink.withAlphaComponent(0.2).cgColor)
+                for box in boxes { context.addPath(UIBezierPath(roundedRect: box.insetBy(dx: -8, dy: -3), cornerRadius: 8).cgPath) }
+                context.fillPath()
+            }
             layout?.draw(page, in: context)
         }
     }

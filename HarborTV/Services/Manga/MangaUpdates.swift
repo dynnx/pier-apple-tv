@@ -53,7 +53,8 @@ final class MangaUpdates {
     /// One source per series: where it was last read, else where it was followed.
     private var watched: [MangaSummary] {
         let library = MangaLibraryStore.shared, tracking = MangaTracking.shared
-        let sources = Set(MangaCatalog.sources.map(\.id)), recent = Date().addingTimeInterval(-150 * 86_400)
+        // The free comics are old and complete.
+        let sources = Set(MangaCatalog.sources.map(\.id)).subtracting([FreeComicsProvider.sourceID]), recent = Date().addingTimeInterval(-150 * 86_400)
         var seen = Set<String>()
         return (library.history.filter { $0.updatedAt > recent }.map(\.summary) + library.follows)
             .filter { sources.contains($0.sourceID) && seen.insert(tracking.series($0.id)).inserted }

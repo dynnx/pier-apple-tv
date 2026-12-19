@@ -17,6 +17,7 @@ enum PlayPickerFormat {
 
     /// The facts of a stream as short badges, leaving out what its title line already says.
     static func badges(for stream: RankedStream, configured: [DebridService]) -> [String] {
+        if stream.offer.youtubeVideo != nil { return [StreamDisplay.youTubeNote] }
         let facts = stream.facts
         var out: [String] = [facts.resolution.rawValue]
         if let hdr = facts.hdr { out.append(hdr.displayName) }
@@ -128,6 +129,8 @@ private struct PlayStudioRowLabel: View {
     var size: String? = nil
     var ready: String? = nil
     var playable = true
+    /// Opens another app instead of playing here.
+    var leaves = false
     let isResolving: Bool
     @Environment(\.rowIsFocused) private var focused
     @Environment(\.theme) private var theme
@@ -174,7 +177,7 @@ private struct PlayStudioRowLabel: View {
                 if isResolving {
                     PlayerRowSpinner()
                 } else {
-                    Image(systemName: playable ? "play.fill" : "lock.fill").font(.system(size: 20, weight: .medium))
+                    Image(systemName: leaves ? "arrow.up.forward" : playable ? "play.fill" : "lock.fill").font(.system(size: 20, weight: .medium))
                         .foregroundStyle(focused ? theme.canvas : theme.inkMuted)
                 }
             }
@@ -198,11 +201,15 @@ struct PlayStreamRow: View {
     let model: StreamPickerModel
     var focus: FocusState<PlayPickerFocus?>.Binding
     let onRemedy: (String) -> Void
+    @Environment(\.navigate) private var navigate
 
     var body: some View {
         let playable = stream.playability.isPlayable
         Button {
-            if !playable, let reason = stream.playability.reason, let remedy = StreamPickerModel.remedy(for: reason) {
+            if let video = stream.offer.youtubeVideo {
+                model.cancelAuto()
+                SportsHandoff.youtube(id: video, start: 0, title: model.item.title) { navigate($0) }
+            } else if !playable, let reason = stream.playability.reason, let remedy = StreamPickerModel.remedy(for: reason) {
                 onRemedy(remedy.section)
             } else {
                 model.select(stream)
@@ -237,15 +244,17 @@ private struct PlayStreamRowLabel: View {
     }
 
     private var studio: some View {
-        let playable = stream.playability.isPlayable
+        let isYouTube = stream.offer.youtubeVideo != nil
+        let playable = stream.playability.isPlayable || isYouTube
         let note = self.note(playable: playable)
-        return PlayStudioRowLabel(quality: stream.facts.resolution.rawValue, qualityDetail: stream.facts.hdr?.displayName,
+        return PlayStudioRowLabel(quality: isYouTube ? nil : stream.facts.resolution.rawValue, qualityDetail: stream.facts.hdr?.displayName,
+                                  symbol: isYouTube ? "play.rectangle" : nil,
                                   title: stream.titleLine, badge: playedLast ? ("Played last", "clock.arrow.circlepath") : nil,
                                   facts: PlayPickerFormat.words(for: stream, configured: configured),
                                   footnote: note.text, footnoteSymbol: note.symbol, footnoteLines: playable ? 1 : 2,
                                   hasFailed: hasFailed && !isResolving, size: stream.facts.size.map { StreamFormat.bytes($0) },
                                   ready: PlayPickerFormat.cachedLabel(for: stream, configured: configured),
-                                  playable: playable, isResolving: isResolving)
+                                  playable: playable, leaves: isYouTube, isResolving: isResolving)
     }
 
     private func note(playable: Bool) -> (text: String, symbol: String?) {
@@ -261,9 +270,10 @@ private struct PlayStreamRowLabel: View {
     }
 
     private var classic: some View {
-        let playable = stream.playability.isPlayable
+        let isYouTube = stream.offer.youtubeVideo != nil
+        let playable = stream.playability.isPlayable || isYouTube
         return HStack(alignment: .center, spacing: 24) {
-            Text(stream.tier.label)
+            Text(stream.offer.youtubeVideo == nil ? stream.tier.label : "YouTube")
                 .font(.harborCaption).fontWeight(.bold).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(width: 132)
                 .padding(.vertical, 10)
@@ -289,7 +299,7 @@ private struct PlayStreamRowLabel: View {
             if isResolving {
                 ProgressView()
             } else {
-                Image(systemName: playable ? "play.fill" : "lock.fill")
+                Image(systemName: isYouTube ? "arrow.up.forward" : playable ? "play.fill" : "lock.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(focused ? theme.canvas.opacity(0.7) : theme.inkSubtle)
             }

@@ -18,11 +18,11 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.4.1"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.5.0"
+    CURRENT_PROJECT_VERSION: "9"
     # The full version the app shows and compares with GitHub releases, beta suffix included ("1.3.0-beta.2").
     # Apple's own version fields stay numeric. scripts/release.sh sets it; Info.plist has it as HarborVersion.
-    HARBOR_VERSION: "1.4.1"
+    HARBOR_VERSION: "1.5.0"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   HarborTV:
@@ -34,6 +34,7 @@ targets:
           - Resources/Subling
           - Resources/MangaExtensions
           - Resources/AddonFormats
+          - Resources/Shaders
       # Subling's JavaScript, kept as a folder in the app (Services/Subling/SublingEngine.swift runs it).
       - path: HarborTV/Resources/Subling
         type: folder
@@ -42,9 +43,18 @@ targets:
         type: folder
       - path: HarborTV/Resources/AddonFormats
         type: folder
+      # Anime4K, the medium and small kernels (Features/Player/Picture/PlayerAnime4K.swift).
+      - path: HarborTV/Resources/Shaders
+        type: folder
+      # The Swift side of PierTorrent.xcframework.
+      - path: Vendor/torrent-kit/Swift/TorrentKit.swift
+        group: HarborTV/Services/Streams
     dependencies:
       - package: MPVKit
         product: MPVKit
+      # Plays torrents (Services/Streams/TorrentEngine.swift). Static, so it is not embedded.
+      - framework: Vendor/torrent-kit/PierTorrent.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(HARBOR_BUNDLE_ID)

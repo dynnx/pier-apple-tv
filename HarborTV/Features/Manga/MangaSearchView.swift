@@ -87,22 +87,23 @@ struct MangaResultsRail: View {
 
 extension Route {
     /// Looks for a title in every source by a name that can be changed.
-    static func mangaByName(_ title: String) -> Route { Route(id: "manga-name:\(title)") { MangaByNameView(title: title) } }
+    static func mangaByName(_ title: String, side: ReadingSide = .manga) -> Route { Route(id: "\(side.rawValue)-name:\(title)") { MangaByNameView(title: title, side: side) } }
 }
 
 /// Every source searched by a name of the viewer's choosing, for titles filed under an unusual one.
 struct MangaByNameView: View {
     @State var title: String
+    var side = ReadingSide.manga
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-                RoomTitle(title: "Search by name", subtitle: "Your place on AniList and MyAnimeList carries over. Chapters marked as read only on this Apple TV don't.")
+                RoomTitle(title: "Search by name", subtitle: side == .comics ? nil : "Your place on AniList and MyAnimeList carries over. Chapters marked as read only on this Apple TV don't.")
                 TextField("Title", text: $title)
                     .font(.harborBody)
                     .autocorrectionDisabled()
                     .padding(.horizontal, Metrics.gutter)
-                ForEach(MangaCatalog.sources) { MangaSourceSearchRail(query: title, source: $0) }
+                ForEach(Comics.sources(side)) { MangaSourceSearchRail(query: title, source: $0) }
             }
             .padding(.top, 40)
             .padding(.bottom, 80)

@@ -104,7 +104,7 @@ enum MangaDirectory {
     @MainActor
     private final class Found {
         let words: [String]
-        let sources = MangaCatalog.sources
+        let sources = Comics.sources(.manga)
         var page: AniListMangaPage?
         var failure: Error?
         var hits: [String: [MangaSummary]] = [:]
@@ -255,11 +255,11 @@ final class MangaSourcesModel {
     var isSettled: Bool { !rows.contains { $0.state == .looking } }
 
     /// Asks every source at once. `known` titles are already matched to their source.
-    func load(_ listing: AniListEntry, known: [MangaSummary], refresh: Bool = false) async {
+    func load(_ listing: AniListEntry, known: [MangaSummary], side: ReadingSide = .manga, refresh: Bool = false) async {
         generation += 1
         let run = generation
         firstHit = nil
-        rows = MangaCatalog.sources.map { Row(source: $0) }
+        rows = Comics.sources(side).map { Row(source: $0) }
         await withTaskGroup(of: Void.self) { group in
             for source in rows.map(\.source) {
                 group.addTask { @MainActor [weak self] in

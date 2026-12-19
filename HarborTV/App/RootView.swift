@@ -86,7 +86,7 @@ struct RootView: View {
     private func advance() {
         if !settings[.onboardingDone], AppGates.onboarding != nil {
             stage = .onboarding
-        } else if AppGates.profilePicker != nil, settings.profiles.count > 1 || !settings.activeProfile.pin.isEmpty {
+        } else if AppGates.profilePicker != nil, !settings.activeProfile.pin.isEmpty || (settings.profiles.count > 1 && settings[.askWhoAtLaunch]) {
             stage = .profiles
         } else {
             selection = AppGates.landingRoom()

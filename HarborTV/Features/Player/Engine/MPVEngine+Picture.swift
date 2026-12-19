@@ -5,6 +5,7 @@ import Libmpv
 final class MPVPictureMemory: @unchecked Sendable {
     var previous: [String: String] = [:]
     var sharpness = 0.0
+    var shaders: [String] = []
 }
 
 extension MPVEngine {
@@ -25,14 +26,15 @@ extension MPVEngine {
             set("gamma", String(format: "%.0f", picture.gamma))
             set("hue", String(format: "%.0f", picture.hue))
 
-            if picture.sharpness != memory.sharpness {
+            if picture.sharpness != memory.sharpness || orders.shaders != memory.shaders {
                 memory.sharpness = picture.sharpness
+                memory.shaders = orders.shaders
+                var shaders = orders.shaders
                 if picture.sharpness > 0, let shader = MPVSharpenShader.path {
                     set("glsl-shader-opts", String(format: "harbor_sharpness=%.2f", picture.sharpness))
-                    set("glsl-shaders", shader)
-                } else {
-                    set("glsl-shaders", "")
+                    shaders.append(shader)
                 }
+                set("glsl-shaders", shaders.joined(separator: ":"))
             }
 
             for (name, value) in memory.previous where orders.renderer[name] == nil {

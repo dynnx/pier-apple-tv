@@ -64,6 +64,8 @@ enum AppWiring {
     }
 
     private static func playback() {
+        FocusKeeper.shared.start()
+        TorrentEngine.cleanUpAtLaunch()
         PlaybackCoordinator.install()
         SublingPlayback.install()
         PlayerLibraryHooks.isEpisodeWatched = PlaybackCoordinator.isEpisodeWatched
@@ -106,6 +108,8 @@ enum AppWiring {
         if UserDefaults.standard.bool(forKey: "debugUpdateTest") { Task { await UpdateSelfTest.run() } }
         // `-debugTopBarTest YES` checks the styles of the menu across the top.
         if UserDefaults.standard.bool(forKey: "debugTopBarTest") { Task { @MainActor in TopBarSelfTest.run() } }
+        // `-debugHomeTest YES` checks Home's banner, added sources and tiles.
+        if UserDefaults.standard.bool(forKey: "debugHomeTest") { Task { @MainActor in HomeSelfTest.run() } }
         // Development aid: `HARBOR_TEST_URL=<video url>` in the environment opens the player on launch, under the name in `HARBOR_TEST_TITLE`.
         if let raw = ProcessInfo.processInfo.environment["HARBOR_TEST_URL"], let url = URL(string: raw) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -131,7 +135,21 @@ enum AppWiring {
         if let manifest = ProcessInfo.processInfo.environment["HARBOR_TEST_ADDON"] {
             Task { _ = try? await AddonStore.shared.install(manifestURL: manifest) }
         }
+        // `HARBOR_TEST_SEANIME=<address of its code>` installs that Seanime torrent extension.
+        if let address = ProcessInfo.processInfo.environment["HARBOR_TEST_SEANIME"], let url = URL(string: address) {
+            Task {
+                do {
+                    let code = String(decoding: try await URLSession.shared.data(from: url).0, as: UTF8.self)
+                    let entry = ForeignEntry(format: "seanime-torrent", id: "test-torrents", name: "Test Seanime", version: "1", code: code,
+                                             codeLanguage: "javascript", lang: [], types: [], animeOnly: true, nsfw: false, fields: [])
+                    try await ForeignAddons.add(entry, from: nil)
+                    print("[Debug] Seanime extension added")
+                } catch { print("[Debug] Seanime extension failed: \(error.localizedDescription)") }
+            }
+        }
         PlayerDebugRoutes.run()
+        ReadingDebug.run()
+        TorrentEngine.selfCheck()
         SportsDebugRoutes.run()
         LiveDebug.install()
         // `HARBOR_OPEN_ROOM=<room id>` opens that room on launch.

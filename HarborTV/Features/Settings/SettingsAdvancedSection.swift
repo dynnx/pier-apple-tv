@@ -112,7 +112,7 @@ struct SettingsAdvancedSection: View {
             await Task.detached(priority: .utility) {
                 DiskCache.http.removeAll()
                 // These two can be the only copy: read manga chapters, and the library of someone who is not signed in.
-                DiskCache.data.removeAll { $0.hasSuffix("-manga-read") || $0.hasSuffix("-stremio-library.json") }
+                DiskCache.data.removeAll { $0.hasSuffix("-manga-read") || $0.hasSuffix("-manga-library") || $0.hasSuffix("-stremio-library.json") }
             }.value
             sizes = await SettingsCacheSizes.measure()
             note = .ok("Data cache cleared.")
@@ -143,7 +143,7 @@ enum SettingsReset {
         settings.reset(.region); settings.reset(.metadataLanguage); settings.reset(.audioLanguages); settings.reset(.subtitleLanguages)
         settings.reset(.metadataTranslateTitles); settings.reset(.metadataTranslateDescriptions); settings.reset(.metadataRatedPosters)
         settings.reset(.streamFilterLevel); settings.reset(.streamSort); settings.reset(.streamMode)
-        settings.reset(.streamRequirePreferredLanguage); settings.reset(.streamTorrentsDisabled); settings.reset(.streamAddonTimeoutSec)
+        settings.reset(.streamRequirePreferredLanguage); settings.reset(.streamTorrentsDisabled); settings.reset(.torrentEngine); settings.reset(.torrentCacheMB); settings.reset(.torrentNoticeShown); settings.reset(.streamAddonTimeoutSec)
         settings.reset(.streamBandwidthMbps); settings.reset(.streamPriority); settings.reset(.streamCustomFilters)
         settings.reset(.streamActiveFilterID)
         settings.reset(.traktScrobbleEnabled); settings.reset(.simklScrobbleEnabled); settings.reset(.trackerWatchedPercent)

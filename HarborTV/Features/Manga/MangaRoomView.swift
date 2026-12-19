@@ -3,6 +3,8 @@ import SwiftUI
 /// The Manga room: what the viewer is reading, then every manga there is. Where to read one is chosen on its page.
 struct MangaRoomView: View {
     @State private var model = MangaDirectoryModel()
+    @State private var comics = FreeComicsModel()
+    @State private var settings = AppSettings.shared
     @State private var library = MangaLibraryStore.shared
     @State private var highlighted: MangaSummary?
     @State private var focusTask: Task<Void, Never>?
@@ -12,29 +14,27 @@ struct MangaRoomView: View {
     private enum Action: Hashable { case search, sources }
     @State private var isRolling = false
 
+    private static let railLimit = 40
+
     init() {}
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-                MangaHero(manga: highlighted ?? model.items.first?.summary, eyebrow: highlighted == nil ? "Manga" : nil)
+                MangaHero(manga: highlighted ?? (side == .comics ? comics.items : model.items).first?.summary, eyebrow: highlighted == nil ? side.title : nil)
                 actions
-                MangaRecommendedCard()
-                MangaUpdatesRail(onFocus: highlight)
-                ContinueReadingRow(onFocus: highlight)
-                if !library.follows.isEmpty {
-                    MangaRail(title: "Following", subtitle: "\(library.follows.count)", items: library.follows.map(MangaItem.title), onFocus: highlight)
+                if side == .comics {
+                    ComicsShelf(model: comics, onFocus: highlight)
+                } else {
+                    manga
                 }
-                planned
-                picks
-                filters
-                listing
             }
             .padding(.bottom, 80)
         }
         .ignoresSafeArea(edges: .top)
         .defaultFocus($focusedAction, .search)
-        .task {
+        .task(id: side) {
+            guard side == .manga else { if settings[.mangaUsesFreeComics] { comics.loadIfNeeded() }; return }
             model.loadIfNeeded()
             await AniListLibrary.shared.refreshIfStale()
             await MangaPicks.shared.refresh()
@@ -43,7 +43,8 @@ struct MangaRoomView: View {
             #endif
             await MangaUpdates.shared.checkIfStale()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .harborProfileChanged)) { _ in highlighted = nil; model.reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .harborProfileChanged)) { _ in highlighted = nil; if side == .manga { model.reload() } }
+        .onReceive(NotificationCenter.default.publisher(for: .harborSourcesChanged)) { _ in if side == .comics, settings[.mangaUsesFreeComics] { comics.loadIfNeeded() } }
     }
 
     /// Shows the focused title in the hero, once focus has rested on it.
@@ -56,9 +57,47 @@ struct MangaRoomView: View {
         }
     }
 
+    private var side: ReadingSide { settings[.readingSide] }
+
+    private func choose(_ new: ReadingSide) {
+        guard new != side else { return }
+        focusTask?.cancel()
+        highlighted = nil
+        settings[.readingSide] = new
+    }
+
+    @ViewBuilder
+    private var manga: some View {
+        let fits = Comics.sorter(.manga), follows = library.follows.filter { fits($0.id) }
+        MangaRecommendedCard()
+        MangaUpdatesRail(side: .manga, onFocus: highlight)
+        ContinueReadingRow(side: .manga, onFocus: highlight)
+        if !follows.isEmpty {
+            MangaRail(title: "Following", subtitle: "\(follows.count)", items: follows.prefix(Self.railLimit).map(MangaItem.title), onFocus: highlight)
+            if follows.count > Self.railLimit {
+                Button { navigate(Route(id: "manga-following") { MangaFollowingView(side: .manga) }) } label: { Label("All \(follows.count) followed titles", systemImage: "square.grid.2x2") }
+                    .buttonStyle(HarborButtonStyle(.secondary))
+                    .padding(.horizontal, Metrics.gutter)
+                    .focusSection()
+            }
+        }
+        planned
+        picks
+        filters
+        listing
+    }
+
+    /// One row for both sides, so focus stays where it is when the side changes.
     private var actions: some View {
         HStack(spacing: 20) {
-            Button { navigate(Route(id: "manga-search") { MangaSearchView() }) } label: { Label("Search", systemImage: "magnifyingglass") }
+            if Studio.on {
+                StudioSegments(options: ReadingSide.allCases.map { ($0, $0.title) }, selection: Binding(get: { side }, set: choose)).padding(.trailing, 12)
+            } else {
+                ForEach(ReadingSide.allCases, id: \.self) { one in Chip(title: one.title, selected: side == one) { choose(one) } }
+            }
+            Button {
+                navigate(side == .comics ? Route(id: "comics-search") { ComicSearchView() } : Route(id: "manga-search") { MangaSearchView() })
+            } label: { Label("Search", systemImage: "magnifyingglass") }
                 .buttonStyle(HarborButtonStyle(.primary))
                 .focused($focusedAction, equals: .search)
             Button { navigate(.mangaSources) } label: { Label("Sources", systemImage: "books.vertical") }
@@ -100,7 +139,7 @@ struct MangaRoomView: View {
             var filter = model.filter
             filter.minScore = max(filter.minScore, 73)
             filter.sort = "POPULARITY_DESC"
-            let mine = Set(AniListLibrary.shared.manga.map(\.id) + library.history.compactMap { MangaTracking.shared.links[$0.id]?.anilistID })
+            let mine = Set(AniListLibrary.shared.manga.map(\.id) + library.history.compactMap { MangaTracking.shared.anilistID($0.id) })
             // A narrow filter may have a single page.
             for page in [Int.random(in: 1...12), 1] {
                 let found = (try? await AniListAPI.mangaPage(filter, page: page))?.entries ?? []
@@ -195,7 +234,7 @@ struct MangaHero: View {
                 .id(manga.id)
                 .transition(.opacity)
             } else {
-                RoomTitle(title: "Manga", subtitle: "Read on the big screen").padding(.bottom, 30)
+                RoomTitle(title: eyebrow ?? "Manga", subtitle: "Read on the big screen").padding(.bottom, 30)
             }
         }
         .frame(height: height)
@@ -234,5 +273,23 @@ struct MangaFactsLine: View {
         }
         .font(.harborLabel)
         .lineLimit(1)
+    }
+}
+
+/// Everything followed, for a library too long for a row.
+struct MangaFollowingView: View {
+    let side: ReadingSide
+    private let library = MangaLibraryStore.shared
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let fits = Comics.sorter(side)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 40) {
+                Text(side == .comics ? "Saved comics" : "Following").font(.harborTitle).foregroundStyle(theme.ink).padding(.horizontal, Metrics.gutter)
+                MangaGrid(items: library.follows.filter { fits($0.id) }.map(MangaItem.title))
+            }
+            .padding(.vertical, 60)
+        }
     }
 }

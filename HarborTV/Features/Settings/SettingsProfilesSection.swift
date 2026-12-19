@@ -48,6 +48,7 @@ struct SettingsProfilesSection: View {
     @Environment(\.theme) private var theme
     @Environment(\.navigate) private var navigate
     @State private var unlocking: Profile?
+    @State private var toldAll = false
 
     var body: some View {
         let settings = AppSettings.shared
@@ -69,6 +70,18 @@ struct SettingsProfilesSection: View {
             SettingsHeading("Switch")
             SettingsActionRow(symbol: "person.2.circle", title: "Switch profile", detail: "Show the \"Who's watching?\" screen") {
                 NotificationCenter.default.post(name: .harborShowProfilePicker, object: nil)
+            }
+            ToggleRow(symbol: "person.crop.circle.badge.questionmark", title: "Ask who's watching when Pier opens",
+                      detail: "Only when there is more than one profile. One with a PIN always asks for it.",
+                      isOn: Binding { settings[.askWhoAtLaunch] } set: { settings[.askWhoAtLaunch] = $0; toldAll = false })
+            if CloudSync.shared.isSignedIn {
+                SettingsActionRow(symbol: "rectangle.on.rectangle", title: "Use on all my devices",
+                                  detail: toldAll ? "Done. Your other devices change the next time they sync."
+                                      : settings[.askWhoAtLaunch] ? "Turns the question on for every device in your Pier account"
+                                      : "Turns the question off on every device in your Pier account") {
+                    CloudSync.shared.askEverywhere()
+                    toldAll = true
+                }
             }
             SettingsNote("A profile with a PIN asks for it when it is chosen and before it can be edited. Kid profiles see only what a kid should and cannot open Settings without a grown-up's PIN.")
         }

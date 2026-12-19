@@ -2,7 +2,7 @@ import Foundation
 
 /// Somewhere titles are read from: MangaDex, an installed extension, a Suwayomi server, or another server of the viewer's own.
 struct MangaSource: Hashable, Identifiable {
-    enum Kind: Hashable { case mangaDex, extensionScript, foreign, suwayomi, ownServer(OwnServerKind) }
+    enum Kind: Hashable { case mangaDex, extensionScript, foreign, suwayomi, ownServer(OwnServerKind), freeComics }
     let id: String
     let name: String
     let kind: Kind
@@ -13,7 +13,7 @@ struct MangaSource: Hashable, Identifiable {
     var canBrowse: Bool { kind != .extensionScript }
     var symbol: String {
         switch kind {
-        case .mangaDex: return "books.vertical"
+        case .mangaDex, .freeComics: return "books.vertical"
         case .extensionScript, .foreign: return "puzzlepiece.extension"
         case .suwayomi: return "server.rack"
         case .ownServer(let kind): return kind.symbol

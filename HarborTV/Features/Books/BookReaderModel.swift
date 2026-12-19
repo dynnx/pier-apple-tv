@@ -23,6 +23,10 @@ final class BookReaderModel {
     private(set) var layout: BookLayout?
     var look: BookLook { didSet { if look != oldValue { AppSettings.shared[.bookLook] = look; restyle() } } }
     var hudVisible = false
+    let narrator = BookNarrator()
+    var aloud: BookAloud { didSet { if aloud != oldValue { AppSettings.shared[.bookAloud] = aloud; narrator.restartSentence() } } }
+    /// The sentence being read aloud, in letters of the part.
+    private(set) var mark: NSRange?
 
     @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private var documents: [Int: BookDocument] = [:]
@@ -38,11 +42,16 @@ final class BookReaderModel {
     @ObservationIgnored private var skipsEmpty = false
     @ObservationIgnored private var emptyParts: Set<Int> = []
 
+    /// The part the narrator was given, and how far into it the voice is. nil when it has to start at the page shown.
+    @ObservationIgnored private var readPart: Int?
+    @ObservationIgnored private var readLetter = 0
+
     private enum Landing { case fraction(Double), last, anchor(String) }
 
     init(session: BookReaderSession) {
         self.session = session
         look = AppSettings.shared[.bookLook]
+        aloud = AppSettings.shared[.bookAloud]
         if let place = session.place.flatMap({ session.reading.resolve($0) }) {
             part = place.part
             landing = .fraction(place.fraction)
@@ -50,6 +59,9 @@ final class BookReaderModel {
         } else {
             skipsEmpty = true
         }
+        narrator.onSentence = { [weak self] in self?.heard($0, begins: true) }
+        narrator.onWord = { [weak self] in self?.heard($0, begins: false) }
+        narrator.onEnd = { [weak self] in self?.readNextPart() }
     }
 
     var reading: any BookReading { session.reading }
@@ -128,12 +140,15 @@ final class BookReaderModel {
         case .last: page = max(0, new.pages.count - 1); fraction = new.fraction(of: page)
         case .anchor(let name): page = new.page(anchor: name) ?? 0; fraction = new.fraction(of: page)
         }
+        // Set anew while it is read aloud: the page with the words being said.
+        if narrator.state != .off, readPart == part { page = new.page(letter: readLetter); fraction = new.fraction(of: page) }
         landing = .fraction(fraction)
         phase = .ready
         moved()
         // The next part is ready when its first page is asked for.
         let next = part + 1
         if next < reading.partCount { ahead = Task { _ = try? await set(next) } }
+        if narrator.state != .off, readPart != part { readFromPage() }
     }
 
     // MARK: Moving
@@ -141,13 +156,15 @@ final class BookReaderModel {
     func turn(forward: Bool) {
         guard phase == .ready else { return }
         if forward {
-            if page + 1 < pageCount { page += 1; fraction = layout?.fraction(of: page) ?? 0; moved() }
+            if page + 1 < pageCount { page += 1; fraction = layout?.fraction(of: page) ?? 0; moved(); rereadFromPage() }
             else if part + 1 < reading.partCount { go(to: part + 1) }
         } else if page > 0 {
             page -= 1
             fraction = layout?.fraction(of: page) ?? 0
             moved()
+            rereadFromPage()
         } else if part > 0 {
+            quiet()
             part -= 1
             landing = .last
             show()
@@ -156,6 +173,7 @@ final class BookReaderModel {
 
     func go(to part: Int, anchor: String? = nil) {
         guard (0..<reading.partCount).contains(part) else { return }
+        quiet()
         self.part = part
         fraction = 0
         landing = anchor.map { .anchor($0) } ?? .fraction(0)
@@ -171,6 +189,61 @@ final class BookReaderModel {
         return entries.indices.last { i in
             entries[i].part < part || entries[i].part == part && (entries[i].anchor.flatMap { layout.page(anchor: $0) } ?? 0) <= page
         } ?? last
+    }
+
+    // MARK: Reading aloud
+
+    var isReadingAloud: Bool { narrator.state != .off }
+    /// For the choice of voices: what the part shown is written in.
+    var language: String { isReadingAloud ? narrator.language : layout?.language ?? narrator.language }
+
+    func toggleReadingAloud() {
+        switch narrator.state {
+        case .off: readFromPage()
+        case .reading: narrator.pause()
+        case .paused: narrator.resume()
+        }
+    }
+
+    func stopReadingAloud() {
+        narrator.stop()
+        mark = nil
+        readPart = nil
+    }
+
+    private func readFromPage() {
+        guard phase == .ready, let layout, layout.starts.indices.contains(page) else { return }
+        readPart = part
+        readLetter = layout.starts[page]
+        let sentences = emptyParts.contains(part) ? [] : layout.sentences(from: readLetter)
+        narrator.read(sentences, language: layout.language ?? narrator.language)
+    }
+    /// The page was turned by hand: the voice goes along.
+    private func rereadFromPage() {
+        if isReadingAloud { readFromPage() }
+    }
+    /// Another part is on its way; the voice goes on when it is there.
+    private func quiet() {
+        guard isReadingAloud else { return }
+        readPart = nil
+        mark = nil
+        narrator.silence()
+    }
+
+    private func heard(_ letters: NSRange, begins: Bool) {
+        guard let layout, readPart == part else { return }
+        if begins { mark = letters }
+        readLetter = letters.location
+        // The page follows the voice, in the middle of a sentence too.
+        let here = layout.page(letter: letters.location)
+        guard here != page else { return }
+        page = here
+        fraction = layout.fraction(of: here)
+        moved()
+    }
+
+    private func readNextPart() {
+        if part + 1 < reading.partCount { go(to: part + 1) } else { stopReadingAloud() }
     }
 
     // MARK: Keeping the place
@@ -198,6 +271,7 @@ final class BookReaderModel {
         work?.cancel()
         ahead?.cancel()
         saving?.cancel()
+        stopReadingAloud()
         guard phase == .ready else { return }
         keep()
         let reading = reading, place = reading.describe(place), finished = isAtEnd

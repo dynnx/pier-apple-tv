@@ -246,8 +246,9 @@ struct StreamCollector: Sendable {
             for await event in group {
                 if Task.isCancelled { group.cancelAll(); return }
                 switch event {
-                case .addon(let index, let offers, let failure):
+                case .addon(let index, let answered, let failure):
                     pending -= 1
+                    let offers = StreamOffer.withoutSoundOnly(answered, ids: context.streamIDs)
                     let ref = refs[index]
                     var added = 0
                     for (position, offer) in offers.enumerated() {
@@ -262,7 +263,9 @@ struct StreamCollector: Sendable {
                             continue
                         }
                         seenKeys[key] = candidates.count
-                        let facts = StreamParser.parse(offer, addonName: ref.name, anime: context.isAnime)
+                        // The text of a YouTube row says how to open it, not what it holds.
+                        let facts = offer.youtubeVideo == nil ? StreamParser.parse(offer, addonName: ref.name, anime: context.isAnime)
+                            : ParsedStreamFacts()
                         candidates.append(StreamCandidate(offer: offer, facts: facts, addon: ref, returnIndex: position, key: key))
                         added += 1
                     }

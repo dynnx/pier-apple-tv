@@ -1,6 +1,8 @@
 import Foundation
 
 /// Direct video links for a YouTube video, so trailers play in Harbor's own player instead of a phone hand-off.
+/// YouTube gives the first part of a file this way and refuses the rest (about a minute in HD), which is enough for a
+/// trailer and not for a whole video: those open in YouTube's own app.
 /// Asks YouTube's player API as the YouTube iPhone app does; that client gets plain links without a signature to solve.
 /// YouTube serves video above 360p without sound, so the best H.264 video and the AAC audio come back as two links,
 /// which the player plays together.
@@ -59,22 +61,55 @@ enum YouTubeStreams {
         func number(_ format: [String: Any], _ key: String) -> Int { (format[key] as? Int) ?? Int(format[key] as? String ?? "") ?? 0 }
         func link(_ format: [String: Any]?) -> URL? { (format?["url"] as? String).flatMap(URL.init(string:)) }
 
+        // The separate links of a live video don't play; its HLS manifest does.
+        let hls = (streaming["hlsManifestUrl"] as? String).flatMap(URL.init(string:))
+        if (root["videoDetails"] as? [String: Any])?["isLive"] as? Bool == true, let hls {
+            return Resolved(video: hls, audio: nil, headers: headers)
+        }
+
         // H.264 decodes in hardware on every Apple TV; VP9 and AV1 do not.
         let video = adaptive
             .filter { mime($0).hasPrefix("video/mp4") && mime($0).contains("avc1") && number($0, "height") <= 1080 }
             .max { (number($0, "height"), number($0, "bitrate")) < (number($1, "height"), number($1, "bitrate")) }
-        let audio = adaptive
-            .filter { mime($0).hasPrefix("audio/mp4") }
-            .max { number($0, "bitrate") < number($1, "bitrate") }
+        // Only AAC: YouTube's IAMF sound is audio/mp4 too, and it doesn't play. A dubbed video has one sound per
+        // language, its own marked default.
+        let sounds = adaptive.filter { mime($0).hasPrefix("audio/mp4") && mime($0).contains("mp4a") }
+        let original = sounds.filter { ($0["audioTrack"] as? [String: Any])?["audioIsDefault"] as? Bool ?? true }
+        let audio = (original.isEmpty ? sounds : original).max { number($0, "bitrate") < number($1, "bitrate") }
         if let video = link(video), let audio = link(audio) {
             return Resolved(video: video, audio: audio, headers: headers)
         }
-        if let hls = (streaming["hlsManifestUrl"] as? String).flatMap(URL.init(string:)) {
-            return Resolved(video: hls, audio: nil, headers: headers)
-        }
+        if let hls { return Resolved(video: hls, audio: nil, headers: headers) }
         let muxed = (streaming["formats"] as? [[String: Any]] ?? []).filter { $0["url"] is String }
             .max { number($0, "height") < number($1, "height") }
         if let muxed = link(muxed) { return Resolved(video: muxed, audio: nil, headers: headers) }
         throw Failure.noStreams
+    }
+}
+
+// MARK: - YouTube add-ons
+
+/// What YouTube add-ons such as YouTubio answer: ids like `yt_id:aqz-KE-bpKQ:1:1`, and googlevideo.com links.
+extension YouTubeStreams {
+    static func videoID(addonID: String) -> String? {
+        let parts = addonID.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count > 1, parts[0] == "yt_id" else { return nil }
+        return exactID(parts[1])
+    }
+
+    static func exactID(_ text: String?) -> String? {
+        guard let text, text.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
+        return text
+    }
+
+    private static func isGoogleVideo(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return host == "googlevideo.com" || host.hasSuffix(".googlevideo.com")
+    }
+
+    /// Sound without a picture. yt-dlp leaves some of it unmarked, so add-ons list it as a video.
+    static func isSoundOnly(_ link: String) -> Bool {
+        guard let parts = URLComponents(string: link), let url = parts.url, isGoogleVideo(url) else { return false }
+        return parts.queryItems?.first { $0.name == "mime" }?.value?.lowercased().hasPrefix("audio/") == true
     }
 }

@@ -102,7 +102,7 @@ struct PlayerSoundRows: View {
 extension PlayerSession {
     /// "Smart", "Adjusted" or both, for the row that leads to the panel.
     var pictureSummary: String {
-        let parts = [smartPicture == .off ? nil : "Smart", picture.isNeutral ? nil : "Adjusted"].compactMap { $0 }
+        let parts = [anime4KStrength == .none ? nil : "Anime4K", smartPicture == .off ? nil : "Smart", picture.isNeutral ? nil : "Adjusted"].compactMap { $0 }
         return parts.isEmpty ? "Original" : parts.joined(separator: ", ")
     }
 }
@@ -135,6 +135,23 @@ struct PlayerPicturePanel: View {
             }
         }
         if let note = smartNote { PlayerPanelNote(text: note) }
+        PlayerPanelHeader(title: "Anime4K upscaling")
+        ForEach(PlayerAnime4K.allCases) { mode in
+            PlayerPanelRow(title: mode.label, detail: mode.detail, checked: session.anime4K == mode, scope: scope) {
+                session.setAnime4K(mode)
+            }
+        }
+        if let note = anime4KNote { PlayerPanelNote(text: note) }
+    }
+
+    private var anime4KNote: String? {
+        guard session.anime4K != .off else { return nil }
+        if let rest = session.anime4KRest { return rest }
+        switch session.anime4KStrength {
+        case .full: return "It turns itself down when a video starts to stutter."
+        case .light: return "Turned down for this video, because it dropped frames. Choose it again to give it another try."
+        case .none: return "Off for this video, because it dropped frames. Choose it again to give it another try."
+        }
     }
 
     private func reset(_ dial: PlayerPictureDial) {

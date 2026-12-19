@@ -9,7 +9,7 @@ import SwiftUI
 enum SettingsAnimeTrackerSpecs {
     static var aniListClient: SettingsValueSpec {
         SettingsValueSpec(id: "anilist-client", title: "AniList client ID",
-                          blurb: "Optional. Pier signs in with Harbor's AniList client. Enter the ID of a client you created to use that one instead.",
+                          blurb: "Optional. Pier signs in with a built-in AniList client. Enter the ID of a client you created to use that one instead.",
                           steps: [
                               "Open anilist.co on a phone or computer, go to Settings, then Developer, and create a client.",
                               "Set its redirect URL to https://anilist.co/api/v2/oauth/pin",
@@ -22,7 +22,7 @@ enum SettingsAnimeTrackerSpecs {
 
     static var malClient: SettingsValueSpec {
         SettingsValueSpec(id: "mal-client", title: "MyAnimeList client ID",
-                          blurb: "Optional. Pier signs in with Harbor's MyAnimeList client. Enter the ID of an API app you created to use that one instead.",
+                          blurb: "Optional. Pier signs in with a built-in MyAnimeList client. Enter the ID of an API app you created to use that one instead.",
                           steps: [
                               "Open myanimelist.net/apiconfig on a phone or computer and create an ID.",
                               "Choose App Type \"other\", so no client secret is needed.",
@@ -34,7 +34,7 @@ enum SettingsAnimeTrackerSpecs {
     }
 
     static func clientValue(_ key: SettingKey<String>) -> String {
-        AppSettings.shared[key].nilIfEmpty == nil ? "Harbor's" : "Your own"
+        AppSettings.shared[key].nilIfEmpty == nil ? "Built in" : "Your own"
     }
 }
 

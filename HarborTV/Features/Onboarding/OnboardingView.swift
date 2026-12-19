@@ -30,7 +30,7 @@ enum OnboardingStep: Int, CaseIterable {
         case .welcome: return "Movies, shows, anime, manga and live TV from the addons and services you choose. Setup takes a couple of minutes and every step can be skipped."
         case .stremio: return "Sign in with your Stremio account for your Continue Watching, your watchlist and your addons."
         case .tmdb: return "Free, two minutes. Unlocks Trending, In Theaters, Top Rated and every service rail."
-        case .debrid: return "Apple TV cannot run torrents itself. A debrid key turns torrent results into streams it can play."
+        case .debrid: return "Torrents play without one. With a debrid key they start faster, and other people in a torrent don't see your internet address."
         case .theme: return "Pier repaints as you choose. You can change it any time in Settings."
         case .done: return "Saved on this Apple TV. Everything here can be changed in Settings."
         }

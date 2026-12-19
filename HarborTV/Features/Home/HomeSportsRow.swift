@@ -5,6 +5,8 @@ import SwiftUI
 struct HomeSportsRow: View {
     private static let maximum = 16
 
+    var title: String? = nil
+
     @State private var board = SportsBoardStore.shared
     @State private var favorites = SportsFavoritesStore.shared
     @State private var esports = SportsEsportsStore.shared
@@ -21,8 +23,9 @@ struct HomeSportsRow: View {
     }
 
     /// Harbor starts everyone on a few leagues; those are not a choice, so only followed teams count until one is made.
-    private var hasOwnSports: Bool { favorites.favorites.personalized && !favorites.leagues.isEmpty }
-    private var isWanted: Bool { hasOwnSports || !favorites.teams.isEmpty || !esports.teams.isEmpty }
+    private var hasOwnSports: Bool { Self.hasOwnSports }
+    private static var hasOwnSports: Bool { SportsFavoritesStore.shared.favorites.personalized && !SportsFavoritesStore.shared.leagues.isEmpty }
+    static var isWanted: Bool { hasOwnSports || !SportsFavoritesStore.shared.teams.isEmpty || !SportsEsportsStore.shared.teams.isEmpty }
 
     private var slots: [Slot] {
         let open = board.today.filter { $0.state != .post } + board.upcoming
@@ -37,14 +40,14 @@ struct HomeSportsRow: View {
     }
 
     var body: some View {
-        if isWanted {
+        if Self.isWanted {
             let slots = slots
             Group {
                 if slots.isEmpty {
                     // Keeps the refresh below alive without leaving a gap in the page.
                     Color.clear.frame(height: 0)
                 } else {
-                    CardRow(title: HomeLayout.name(HomeRowID.sports) ?? "Your games", items: slots, id: \.id, spacing: Studio.on ? Studio.cardGap : 34) { slot in
+                    CardRow(title: title ?? HomeLayout.name(HomeRowID.sports) ?? "Your games", items: slots, id: \.id, spacing: Studio.on ? Studio.cardGap : 34) { slot in
                         switch slot {
                         case .game(let game):
                             SportsGameCard(game: game, followed: favorites.involvesFollowedTeam(game)) { navigate(SportsRoutes.match(game)) }

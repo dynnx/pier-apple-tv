@@ -8,7 +8,7 @@ struct OnboardingWelcomeStep: View {
     private static let points: [(String, String)] = [
         ("person.crop.circle", "Sign in to Stremio for your addons and library"),
         ("film.stack", "Add a free TMDB key for richer rows and artwork"),
-        ("bolt.horizontal.circle", "Add a debrid key so torrent results play"),
+        ("bolt.horizontal.circle", "Add a debrid key for faster torrents"),
         ("paintpalette", "Pick a theme"),
     ]
 
@@ -220,7 +220,7 @@ struct OnboardingDoneStep: View {
         return [
             (StremioAccount.shared.isSignedIn, "Stremio", StremioAccount.shared.email ?? "Not signed in. Add addons from the Addons room, or sign in from Settings."),
             (settings[.tmdbKey].nilIfEmpty != nil, "TMDB", settings[.tmdbKey].nilIfEmpty != nil ? "Connected" : "No key. Pier uses Cinemeta's catalogs."),
-            (!debrid.isEmpty, "Debrid", debrid.isEmpty ? "None. Torrent-only results will not play." : debrid.joined(separator: ", ")),
+            (!debrid.isEmpty, "Debrid", debrid.isEmpty ? (settings[.torrentEngine] && !settings[.streamTorrentsDisabled] ? "None. Torrents play on this Apple TV." : "None. Torrent-only results will not play.") : debrid.joined(separator: ", ")),
             (true, "Theme", HarborTheme.named(settings[.themeID]).name),
         ]
     }

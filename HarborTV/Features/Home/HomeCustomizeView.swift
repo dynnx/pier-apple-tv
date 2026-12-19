@@ -5,6 +5,7 @@ import SwiftUI
 struct HomeCustomizeView: View {
     @State private var model = HomeModel.shared
     @Environment(\.theme) private var theme
+    @Environment(\.navigate) private var navigate
     @State private var renaming: HomeRowSpec?
     @State private var newName = ""
 
@@ -27,8 +28,12 @@ struct HomeCustomizeView: View {
 
                 if Studio.on {
                     VStack(alignment: .leading, spacing: 48) {
-                        StudioGroup { toggles }
-                        if rows.isEmpty {
+                        if HomeTileStore.isAllowed { StudioGroup { tilesRows } }
+                        if !HomeTileStore.isShown { StudioGroup { toggles } }
+                        StudioGroup { sourcesButton }
+                        if HomeTileStore.isShown {
+                            if !HomeSources.all.isEmpty { StudioGroup("Added by you") { sourceRows } }
+                        } else if rows.isEmpty {
                             StudioGroup("Rows") {
                                 Text(hint).font(.studio(Studio.labelSize)).foregroundStyle(theme.inkMuted)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
@@ -57,6 +62,8 @@ struct HomeCustomizeView: View {
                 } else {
                     Group {
                         toggles
+                        sourcesButton
+                        sourceRows
                     }
                     .padding(.horizontal, Metrics.gutter)
 
@@ -75,13 +82,15 @@ struct HomeCustomizeView: View {
                     }
                 }
 
-                Button("Reset all rows") {
-                    HomeLayout.reset()
-                    model.layoutChanged()
+                if !HomeTileStore.isShown {
+                    Button("Reset all rows") {
+                        HomeLayout.reset()
+                        model.layoutChanged()
+                    }
+                    .buttonStyle(HarborButtonStyle(.ghost, compact: true))
+                    .padding(.horizontal, gutter)
+                    .padding(.top, 24)
                 }
-                .buttonStyle(HarborButtonStyle(.ghost, compact: true))
-                .padding(.horizontal, gutter)
-                .padding(.top, 24)
             }
             .frame(maxWidth: 1280, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,7 +113,7 @@ struct HomeCustomizeView: View {
 
     private func renameDialog(_ spec: HomeRowSpec) -> some View {
         StudioDialog(title: "Rename row", message: "Leave it empty for Pier's own name.") {
-            TextField(spec.title, text: $newName).padding(.bottom, 12)
+            TextField(spec.title, text: $newName).onSubmit { rename(spec, to: newName) }.padding(.bottom, 12)
             HStack(spacing: 16) {
                 Button("Save") { rename(spec, to: newName) }.buttonStyle(.studio(.primary))
                 if HomeLayout.name(spec.id) != nil {
@@ -120,12 +129,40 @@ struct HomeCustomizeView: View {
         renaming = nil
     }
 
+    /// The way to a Home of the viewer's own, and back to the normal one.
+    @ViewBuilder
+    private var tilesRows: some View {
+        let isOn = HomeTileStore.isOn
+        Button { navigate(HomeTileEditor.route()) } label: {
+            ListRowLabel(symbol: "square.grid.2x2", title: "Your Home",
+                         detail: isOn ? "Move, change, add and remove the tiles of Home." : HomeTileStore.tiles.isEmpty ? "Build Home yourself from tiles." : "Go back to the tiles you made.",
+                         showsChevron: true)
+        }
+        .buttonStyle(ListRowButtonStyle())
+        if isOn {
+            if HomeTileStore.needsPicks { featuredSource }
+            Button { HomeTileStore.isOn = false; model.layoutChanged() } label: {
+                ListRowLabel(symbol: "arrow.uturn.backward", title: "Use the normal Home", detail: "Your tiles are kept.")
+            }
+            .buttonStyle(ListRowButtonStyle())
+        }
+    }
+
+    private var featuredSource: some View {
+        PickerRow(symbol: "photo", title: "Featured source", detail: bannerDetail, options: HomeBanner.Feed.allCases,
+                  selection: Binding(get: { HomeBanner.feed }, set: { HomeBanner.feed = $0; HomeBanner.source = nil; model.layoutChanged() })) { $0.title }
+    }
+
     @ViewBuilder
     private var toggles: some View {
         let settings = AppSettings.shared
         ToggleRow(symbol: "square.stack.3d.up", title: "Classic Stremio mode",
                   detail: "Only Continue Watching and the catalogs of your installed addons.",
                   isOn: Binding(get: { settings[.homeClassicMode] }, set: { settings[.homeClassicMode] = $0; model.rebuild() }))
+        if !model.isClassic {
+            ToggleRow(symbol: "rectangle.topthird.inset.filled", title: "Top banner", detail: "The big picture at the top of Home.", isOn: shown(HomeBanner.rowID))
+            if HomeBanner.isOn { featuredSource }
+        }
         ToggleRow(symbol: "play.circle", title: "Continue watching", isOn: shown(HomeRowID.continueWatching))
         ToggleRow(symbol: "book", title: "Continue reading", detail: "Manga you have open in Pier or on AniList.",
                   isOn: shown(HomeRowID.continueReading))
@@ -149,6 +186,52 @@ struct HomeCustomizeView: View {
         if ParentalGate.allows(room: .manga) {
             ToggleRow(symbol: "book.pages", title: "New chapters", detail: "New chapters of manga you read or follow.",
                       isOn: shown(HomeRowID.newChapters))
+        }
+    }
+
+    private var bannerDetail: String {
+        if let row = HomeBanner.source.flatMap({ model.spec(shared: $0) }) { return "Now your row \"\(HomeLayout.name(row.id) ?? row.title)\"." }
+        return "What fills the banner. Classic uses your own Home rows."
+    }
+
+    /// The row can fill the banner by itself.
+    @ViewBuilder
+    private func bannerButton(_ spec: HomeRowSpec) -> some View {
+        if !model.isClassic, HomeBanner.isOn, let name = HomeNames.current.shared(spec.id) {
+            let chosen = HomeBanner.source == name
+            Button {
+                HomeBanner.source = chosen ? nil : name
+                model.layoutChanged()
+            } label: {
+                Label(chosen ? "Take out of the banner" : "Show in the banner", systemImage: "photo")
+            }
+        }
+    }
+
+    private func removeSource(_ rowID: String) {
+        HomeSources.remove(String(rowID.dropFirst(HomeSources.rowPrefix.count)))
+        HomeLayout.rename(rowID, to: "")
+        HomeLayout.setHidden(rowID, false)
+        model.layoutChanged()
+    }
+
+    /// Rows added by hand. In Studio they are moved and renamed among the others; every look adds and removes them here.
+    private var sourcesButton: some View {
+        Button { navigate(HomeAddSourceView.route()) } label: {
+            ListRowLabel(symbol: "plus", title: "Add Source", detail: "A row of your own from a link or pasted JSON.", showsChevron: true)
+        }
+        .buttonStyle(ListRowButtonStyle())
+    }
+
+    /// The added rows where the list of all rows isn't shown, to remove one.
+    private var sourceRows: some View {
+        ForEach(HomeSources.all) { source in
+            Menu {
+                Button(role: .destructive) { removeSource(source.rowID) } label: { Label("Remove", systemImage: "trash") }
+            } label: {
+                ListRowLabel(symbol: "folder", title: HomeLayout.name(source.rowID) ?? source.title, detail: Studio.on ? nil : "Added by you", showsChevron: true)
+            }
+            .buttonStyle(ListRowButtonStyle())
         }
     }
 
@@ -224,7 +307,11 @@ struct HomeCustomizeView: View {
         return Menu {
             moves(index, last: last ?? rows.count - 1, moving ?? { move(spec.id, to: $0, ids) })
             Button { newName = HomeLayout.name(spec.id) ?? ""; renaming = spec } label: { Label("Rename", systemImage: "pencil") }
-            if !HomeRowID.own.contains(spec.id) {
+            if HomeSources.isSource(spec.id) {
+                Button(role: .destructive) { removeSource(spec.id) } label: { Label("Remove", systemImage: "trash") }
+            }
+            if !HomeRowID.isOwn(spec.id) {
+                bannerButton(spec)
                 Button {
                     HomeLayout.setNumbered(spec.id, !model.isNumbered(spec))
                     model.layoutChanged()

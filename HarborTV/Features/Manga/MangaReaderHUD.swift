@@ -59,7 +59,7 @@ struct MangaReaderHUD: View {
                         }
                     }
                     .frame(height: Studio.on ? 5 : 8)
-                    Text("Chapter \(model.chapterIndex + 1) of \(model.chapters.count)")
+                    Text("\(Comics.words("Chapter", model.isComic)) \(model.chapterIndex + 1) of \(model.chapters.count)")
                         .font(.harborCaption).monospacedDigit().foregroundStyle(.white.opacity(0.65))
                 }
             }
@@ -139,9 +139,9 @@ struct MangaReaderHUD: View {
             Button { model.hudVisible = false; model.setScrolling(true) } label: { Label("Scroll by itself", systemImage: "play.fill") }
                 .buttonStyle(HarborButtonStyle(.secondary, compact: true))
         }
-        Button { show(.chapters) } label: { Label("Chapters", systemImage: "list.bullet") }
+        Button { show(.chapters) } label: { Label(Comics.words("Chapters", model.isComic), systemImage: "list.bullet") }
             .buttonStyle(HarborButtonStyle(.secondary, compact: true))
-        if MangaCatalog.sources.count > 1 {
+        if Comics.sources(model.isComic ? .comics : .manga).count > 1 {
             Button { show(.sources) } label: { Label("Source", systemImage: "books.vertical") }
                 .buttonStyle(HarborButtonStyle(.secondary, compact: true))
         }
@@ -150,13 +150,13 @@ struct MangaReaderHUD: View {
         Button { show(.comfort) } label: { Label("Look", systemImage: "sun.min") }
             .buttonStyle(HarborButtonStyle(.secondary, compact: true))
         Button { model.autoNext.toggle() } label: {
-            Label(model.autoNext ? "Auto next chapter" : "Ask before next chapter", systemImage: "forward.end")
+            Label(Comics.words(model.autoNext ? "Auto next chapter" : "Ask before next chapter", model.isComic), systemImage: "forward.end")
         }
         .buttonStyle(HarborButtonStyle(.secondary, compact: true))
-        Button { model.openPreviousChapter() } label: { Label("Previous chapter", systemImage: "chevron.left") }
+        Button { model.openPreviousChapter() } label: { Label(Comics.words("Previous chapter", model.isComic), systemImage: "chevron.left") }
             .buttonStyle(HarborButtonStyle(.ghost, compact: true))
             .disabled(!model.hasPreviousChapter)
-        Button { model.openNextChapter() } label: { Label("Next chapter", systemImage: "chevron.right") }
+        Button { model.openNextChapter() } label: { Label(Comics.words("Next chapter", model.isComic), systemImage: "chevron.right") }
             .buttonStyle(HarborButtonStyle(.ghost, compact: true))
             .disabled(!model.hasNextChapter)
         Button(action: close) { Label("Close reader", systemImage: "xmark") }
@@ -191,8 +191,9 @@ struct MangaReaderHUD: View {
         doneButton.task {
             guard sources.rows.isEmpty else { return }
             let tracking = MangaTracking.shared, manga = model.manga
-            let listing = await tracking.listing(for: manga) ?? AniListEntry(id: 0, kind: .manga, title: manga.title, altTitles: manga.altTitles ?? [])
-            await sources.load(listing, known: [manga] + (listing.id > 0 ? tracking.known(listing.id) : []))
+            let found = model.isComic ? nil : await tracking.listing(for: manga)
+            let listing = found ?? AniListEntry(id: 0, kind: .manga, title: manga.title, altTitles: manga.altTitles ?? [])
+            await sources.load(listing, known: [manga] + (listing.id > 0 ? tracking.known(listing.id) : []), side: model.isComic ? .comics : .manga)
             if listing.id > 0 { for hit in sources.rows.compactMap(\.hit) { tracking.attach(listing, to: hit.id) } }
         }
         if sources.rows.isEmpty { ProgressView() }

@@ -156,6 +156,8 @@ struct BookSourcesView: View {
                             .buttonStyle(ListRowButtonStyle())
                     }
                     if !ForeignAddons.isBlocked {
+                        Button { navigate(.communityAddons(.books)) } label: { ListRowLabel(title: "Community extensions", detail: "Novel sites, from public lists", showsChevron: true) }
+                            .buttonStyle(ListRowButtonStyle())
                         Button { navigate(.mangaExtensions) } label: { ListRowLabel(title: "Add or change extensions", showsChevron: true) }
                             .buttonStyle(ListRowButtonStyle())
                     }

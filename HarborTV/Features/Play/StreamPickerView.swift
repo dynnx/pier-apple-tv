@@ -35,6 +35,13 @@ struct StreamPickerView: View {
             }
         }
         .onChange(of: model.shouldDismiss) { _, leave in if leave { dismiss() } }
+        .alert("Play this torrent?", isPresented: Binding(get: { model.askingAbout != nil }, set: { if !$0 { model.askingAbout = nil } }),
+               presenting: model.askingAbout) { stream in
+            Button("Play") { model.agreeToTorrents(stream) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(TorrentEngine.notice)
+        }
     }
 
     @ViewBuilder

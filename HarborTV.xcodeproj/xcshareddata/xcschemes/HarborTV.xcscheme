@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
    LastUpgradeVersion = "1430"
-   version = "1.7">
+   version = "1.3">
    <BuildAction
       parallelizeBuildables = "YES"
-      buildImplicitDependencies = "YES"
-      runPostActionsOnFailure = "NO">
+      buildImplicitDependencies = "YES">
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"
@@ -16,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "7EB8662E209E017A0B3230B2"
-               BuildableName = "HarborTV.app"
+               BuildableName = "Harbor.app"
                BlueprintName = "HarborTV"
                ReferencedContainer = "container:HarborTV.xcodeproj">
             </BuildableReference>
@@ -27,13 +26,12 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "YES"
-      onlyGenerateCoverageForSpecifiedTargets = "NO">
+      shouldUseLaunchSchemeArgsEnv = "YES">
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "7EB8662E209E017A0B3230B2"
-            BuildableName = "HarborTV.app"
+            BuildableName = "Harbor.app"
             BlueprintName = "HarborTV"
             ReferencedContainer = "container:HarborTV.xcodeproj">
          </BuildableReference>
@@ -57,13 +55,11 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "7EB8662E209E017A0B3230B2"
-            BuildableName = "HarborTV.app"
+            BuildableName = "Harbor.app"
             BlueprintName = "HarborTV"
             ReferencedContainer = "container:HarborTV.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
-      <CommandLineArguments>
-      </CommandLineArguments>
       <EnvironmentVariables>
          <EnvironmentVariable
             key = "MTL_DEBUG_LAYER"
@@ -83,7 +79,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "7EB8662E209E017A0B3230B2"
-            BuildableName = "HarborTV.app"
+            BuildableName = "Harbor.app"
             BlueprintName = "HarborTV"
             ReferencedContainer = "container:HarborTV.xcodeproj">
          </BuildableReference>

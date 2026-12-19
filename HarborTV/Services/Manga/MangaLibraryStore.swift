@@ -2,26 +2,30 @@ import Foundation
 import Observation
 
 /// The active profile's manga library: followed titles, reading history ("continue reading") and per-chapter read marks.
-/// Follows and history are small and live in settings; read marks can grow and live in the Caches folder, with the
-/// Suwayomi server's own read flags as the durable copy.
+/// The newest follows and history live in settings, which tvOS keeps. Longer lists (a library brought from another app)
+/// go on in the Caches folder, with the Pier account as the durable copy; so do the read marks, with the Suwayomi
+/// server's own read flags.
 @MainActor
 @Observable
 final class MangaLibraryStore {
     static let shared = MangaLibraryStore()
 
-    static let historyLimit = 60
+    private static let historyLimit = CloudLibrary.maxItems
     static let continueReadingLimit = 24
-    private static let followLimit = 200
+    private static let followLimit = CloudLibrary.maxItems
+    /// What fits in settings.
+    private static let keptHistory = 60, keptFollows = 200
     private static let pushDelay: Duration = .milliseconds(1500)
 
-    private(set) var follows: [MangaSummary] = []
+    private(set) var follows: [MangaSummary] = [] { didSet { forgetNames() } }
     /// Newest first, one entry per title.
-    private(set) var history: [MangaProgressEntry] = []
+    private(set) var history: [MangaProgressEntry] = [] { didSet { forgetNames() } }
     /// Manga id → ids of chapters read to the end.
     private(set) var readChapters: [String: Set<String>] = [:]
 
     @ObservationIgnored private var pendingPushes: [String: (entry: MangaProgressEntry, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var readWrite: Task<Void, Never>?
+    @ObservationIgnored private var listWrite: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
 
     private init() {
@@ -35,18 +39,96 @@ final class MangaLibraryStore {
 
     private func reload() {
         flush()
-        follows = AppSettings.shared[.mangaFollows]
-        history = AppSettings.shared[.mangaProgress]
+        readLists()
         let stored = DiskCache.data.load([String: [String]].self, readFile) ?? [:]
         readChapters = stored.mapValues(Set.init)
+    }
+
+    // MARK: Long lists
+
+    private struct Lists: Codable { var follows: [MangaSummary]; var history: [MangaProgressEntry] }
+    private var listFile: String { AppSettings.shared.profileFile("manga-library") }
+
+    private func readLists() {
+        var follows = AppSettings.shared[.mangaFollows], history = AppSettings.shared[.mangaProgress]
+        if follows.count >= Self.keptFollows || history.count >= Self.keptHistory, let file = DiskCache.data.load(Lists.self, listFile) {
+            let removals = MangaShelf.shared.removals
+            // Nothing is asked of MangaTracking here: it may be waiting for this.
+            func names(_ id: String, _ al: Int?) -> [String] {
+                LibraryTitle.names(RemoteManga.shared(id), MangaTracking.unsourced(id) ?? al ?? AppSettings.shared[.mangaLinks][id]?.anilistID) + [id]
+            }
+            if follows.count >= Self.keptFollows {
+                let held = LibraryIndex(follows) { names($0.id, $0.anilistID) }
+                follows += file.follows.filter { one in
+                    let names = names(one.id, one.anilistID)
+                    return !held.has(names) && !removals.isGone(.follow, names, at: MangaShelf.milliseconds(one.followedAt))
+                }
+            }
+            if history.count >= Self.keptHistory {
+                let held = LibraryIndex(history) { names($0.id, $0.anilistID) }
+                history += file.history.filter { one in
+                    let names = names(one.id, one.anilistID)
+                    return !held.has(names) && !removals.isGone(.reading, names, at: MangaShelf.milliseconds(one.updatedAt))
+                }
+            }
+        }
+        (self.follows, self.history) = (follows, history)
+    }
+
+    private func saveFollows() {
+        AppSettings.shared[.mangaFollows] = Array(follows.prefix(Self.keptFollows))
+        saveLists()
+    }
+    private func saveHistory() {
+        AppSettings.shared[.mangaProgress] = Array(history.prefix(Self.keptHistory))
+        saveLists()
+    }
+    private func saveLists() {
+        listWrite?.cancel()
+        let file = listFile
+        guard follows.count > Self.keptFollows || history.count > Self.keptHistory else { return DiskCache.data.remove(file) }
+        let lists = Lists(follows: follows, history: history)
+        listWrite = Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { DiskCache.data.save(file, lists) }
+        }
+    }
+
+    // MARK: Names
+
+    /// With thousands of titles these are looked up, not searched.
+    private struct Names { var version: Int; var followed: Set<String>; var history: [String: [MangaProgressEntry]] }
+    @ObservationIgnored private var names: Names?
+    @ObservationIgnored private var anilistIDs: [String: Int]?
+    private func forgetNames() { (names, anilistIDs) = (nil, nil) }
+
+    private func currentNames() -> Names {
+        let tracking = MangaTracking.shared
+        // Says which lists and matches this depends on, also when it is at hand.
+        _ = (follows.count, history.count, tracking.links.count)
+        if let names, names.version == tracking.version { return names }
+        let new = Names(version: tracking.version, followed: Set(follows.flatMap { [$0.id, tracking.series($0.id)] }),
+                        history: Dictionary(grouping: history) { tracking.series($0.id) })
+        names = new
+        return new
+    }
+    /// Where a series stands, in whichever sources it was read.
+    func history(ofSeries series: String) -> [MangaProgressEntry] { currentNames().history[series] ?? [] }
+    /// The AniList entry a title on the lists came with.
+    func anilistID(_ mangaID: String) -> Int? {
+        _ = (follows.count, history.count)
+        let all = anilistIDs ?? Dictionary(history.compactMap { e in e.anilistID.map { (e.id, $0) } } + follows.compactMap { f in f.anilistID.map { (f.id, $0) } },
+                                           uniquingKeysWith: { a, _ in a })
+        anilistIDs = all
+        return all[mangaID]
     }
 
     // MARK: Follows
 
     /// A followed title stays one whichever source it is opened from.
     func isFollowing(_ id: String) -> Bool {
-        let tracking = MangaTracking.shared, series = tracking.series(id)
-        return follows.contains { $0.id == id || tracking.series($0.id) == series }
+        let names = currentNames().followed
+        return names.contains(id) || names.contains(MangaTracking.shared.series(id))
     }
 
     func setFollowing(_ manga: MangaSummary, _ following: Bool) {
@@ -58,14 +140,16 @@ final class MangaLibraryStore {
             slim.overview = nil
             slim.genres = Array(manga.genres.prefix(4))
             slim.followedAt = Date()
+            slim.anilistID = manga.anilistID ?? tracking.anilistID(manga.id)
             list.insert(slim, at: 0)
-            RemoteManga.forgetRemoved(manga.id, from: .follow)
+            MangaShelf.shared.changed(manga.id, in: .follow, removed: false)
         } else {
-            RemoteManga.noteRemoved(manga.id, from: .follow)
+            MangaShelf.shared.changed(manga.id, in: .follow, removed: true)
         }
         follows = Array(list.prefix(Self.followLimit))
-        AppSettings.shared[.mangaFollows] = follows
+        saveFollows()
         NotificationCenter.default.post(name: .harborLibraryChanged, object: nil)
+        CloudSync.shared.changedLibrary()
         Task { await MangaCatalog.setInServerLibrary(manga.id, following) }
     }
 
@@ -83,16 +167,19 @@ final class MangaLibraryStore {
         guard totalPages > 0 else { return }
         let clamped = max(0, min(totalPages - 1, page))
         let finished = clamped >= totalPages - 1
-        let entry = MangaProgressEntry(id: manga.id, title: manga.title, cover: manga.cover, chapterID: chapter.id,
+        var entry = MangaProgressEntry(id: manga.id, title: manga.title, cover: manga.cover, chapterID: chapter.id,
                                        chapterNumber: chapter.number, chapterLabel: chapter.label, page: clamped,
                                        totalPages: totalPages, updatedAt: Date(), completed: finished)
         // One entry per series, where it was read last; what was finished in the other source stays counted.
-        let tracking = MangaTracking.shared, series = tracking.series(manga.id)
+        let tracking = MangaTracking.shared
+        entry.anilistID = tracking.anilistID(manga.id) ?? manga.anilistID
+        let series = tracking.series(manga.id)
         for other in history where other.id != manga.id && tracking.series(other.id) == series {
             if let number = other.chapterNumber.flatMap(Double.init) { tracking.noteRead(other.completed ? Int(number) : Int(number) - 1, series: series) }
         }
         history = Array(([entry] + history.filter { $0.id != manga.id && tracking.series($0.id) != series }).prefix(Self.historyLimit))
-        AppSettings.shared[.mangaProgress] = history
+        saveHistory()
+        CloudSync.shared.changedLibrary()
         if finished, readChapters[manga.id]?.contains(chapter.id) != true { logFinished() }
         if finished { setRead(chapter, of: manga, true, push: false) }
         queuePush(entry)
@@ -100,23 +187,27 @@ final class MangaLibraryStore {
 
     func removeFromHistory(_ mangaID: String) {
         let tracking = MangaTracking.shared, series = tracking.series(mangaID)
-        history.removeAll { $0.id == mangaID || tracking.series($0.id) == series }
-        AppSettings.shared[.mangaProgress] = history
+        // First, while its names are still known.
+        MangaShelf.shared.changed(mangaID, in: .reading, removed: true)
+        history = history.filter { $0.id != mangaID && tracking.series($0.id) != series }
+        saveHistory()
         tracking.forgetCarried(series)
-        RemoteManga.noteRemoved(mangaID, from: .reading)
+        CloudSync.shared.changedLibrary()
     }
 
     /// Takes over what the paired iPhone and this Apple TV agreed on. Nothing is sent to servers or lists: the device it
     /// was read on has done that.
-    func adopt(history newHistory: [MangaProgressEntry], follows newFollows: [MangaSummary], read: [(mangaID: String, chapterID: String)]) {
+    @discardableResult
+    func adopt(history newHistory: [MangaProgressEntry], follows newFollows: [MangaSummary], read: [(mangaID: String, chapterID: String)]) -> Bool {
+        var isNew = false
         let newHistory = Array(newHistory.sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.historyLimit))
         if newHistory != history {
-            let kept = Set(newHistory.map { MangaTracking.shared.series($0.id) })
-            for gone in history.map({ MangaTracking.shared.series($0.id) }) where !kept.contains(gone) && newHistory.count < Self.historyLimit {
-                MangaTracking.shared.forgetCarried(gone)
-            }
+            isNew = true
+            let tracking = MangaTracking.shared, before = Set(history.map { tracking.series($0.id) })
             history = newHistory
-            AppSettings.shared[.mangaProgress] = history
+            let gone = newHistory.count < Self.historyLimit ? before.subtracting(newHistory.map { tracking.series($0.id) }) : []
+            tracking.together { gone.forEach(tracking.forgetCarried) }
+            saveHistory()
         }
         let order = newFollows.enumerated().sorted {
             let a = $0.element.followedAt ?? .distantPast, b = $1.element.followedAt ?? .distantPast
@@ -124,8 +215,9 @@ final class MangaLibraryStore {
         }
         let newFollows = Array(order.map(\.element).prefix(Self.followLimit))
         if newFollows != follows {
+            isNew = true
             follows = newFollows
-            AppSettings.shared[.mangaFollows] = follows
+            saveFollows()
             NotificationCenter.default.post(name: .harborLibraryChanged, object: nil)
         }
         var marked = false
@@ -134,6 +226,7 @@ final class MangaLibraryStore {
             marked = true
         }
         if marked { saveReadMarks() }
+        return isNew
     }
 
     // MARK: Reading record

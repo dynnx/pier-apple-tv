@@ -87,11 +87,12 @@ struct SettingsThemeGrid: View {
     }
 }
 
-/// One theme to pick. Custom themes can be deleted with a long press.
+/// One theme to pick. Custom themes can be edited or deleted with a long press.
 struct SettingsThemeButton: View {
     let theme: HarborTheme
     var isCustom = false
     @State private var deleting = false
+    @Environment(\.navigate) private var navigate
 
     /// A saved theme this app doesn't have shows as Studio, so Studio is the one to tick.
     private var selected: Bool {
@@ -112,6 +113,9 @@ struct SettingsThemeButton: View {
         .buttonStyle(CardButtonStyle(radius: 18, focusScale: 1.06))
         .contextMenu {
             if isCustom {
+                if let own = ThemeStore.shared.customThemes.first(where: { $0.id == theme.id }) {
+                    Button { navigate(.themeEditor(own)) } label: { Label("Edit theme", systemImage: "slider.horizontal.3") }
+                }
                 Button(role: .destructive) { deleting = true } label: { Label("Delete theme", systemImage: "trash") }
             }
         }
@@ -131,7 +135,7 @@ private struct SettingsCustomThemes: View {
     var body: some View {
         SettingsHeading("Your themes")
         if store.customThemes.isEmpty {
-            SettingsNote("Themes you make in Pier on your computer or iPhone come here through the Pier app on your iPhone.")
+            SettingsNote("None yet. Make one here, or on your computer or iPhone; those come over when the devices are linked.")
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(280), spacing: 30), count: 4), alignment: .leading, spacing: 34) {
                 ForEach(store.customThemes) { SettingsThemeButton(theme: HarborTheme($0), isCustom: true) }
@@ -139,8 +143,9 @@ private struct SettingsCustomThemes: View {
             .padding(.vertical, 16).padding(.horizontal, 10)
             .focusSection()
             .settingsBlock()
-            SettingsNote("Colors and background. The layout stays this app's own. Hold a theme to delete it.")
+            SettingsNote("Colors and background. The layout stays this app's own. Hold a theme to edit or delete it.")
         }
+        SettingsLinkRow(symbol: "paintbrush", title: "Make your own") { .themeEditor() }
         ToggleRow(symbol: Studio.on ? "laptopcomputer.and.iphone" : "appletv.and.iphone", title: "Use the same theme on all devices",
                   detail: "This Apple TV follows when you change the theme on a linked device",
                   isOn: Binding(get: { store.followsOthers }, set: { store.followsOthers = $0 }))
@@ -288,10 +293,10 @@ struct SettingsAppearanceSection: View {
 extension SettingKey where Value == String {
     /// The room Harbor opens on (a `RoomID`); empty is Home, or Kids in a kid profile.
     static let startRoom = SettingKey("general.startRoom", default: "")
-    /// Where the room menu sits (a `MenuPosition`). Across the top unless the viewer picks the left side.
-    static let menuPosition = SettingKey("appearance.menuPosition", default: MenuPosition.top.rawValue)
+    /// Where the room menu sits (a `MenuPosition`). Down the left unless the viewer picks the top.
+    static let menuPosition = SettingKey("appearance.menuPosition", default: MenuPosition.left.rawValue)
     /// How Studio draws the left menu (a `MenuStyle`). Stays on this Apple TV.
-    static let menuStyle = SettingKey("appearance.menuStyle", default: MenuStyle.floating.rawValue)
+    static let menuStyle = SettingKey("appearance.menuStyle", default: MenuStyle.classic.rawValue)
 }
 
 /// The room menu down the left or across the top: `StudioShell` in Studio, the system's own in Harbor classic.
@@ -300,7 +305,7 @@ enum MenuPosition: String, CaseIterable {
 
     var title: String { self == .top ? "Top" : "Left" }
 
-    init(stored: String) { self = MenuPosition(rawValue: stored) ?? .top }
+    init(stored: String) { self = MenuPosition(rawValue: stored) ?? .left }
 
     @MainActor static var current: MenuPosition {
         #if DEBUG
@@ -325,7 +330,7 @@ enum MenuStyle: String, CaseIterable {
     /// Each style has its own "Collapse menu".
     var collapse: SettingKey<Bool> { self == .classic ? .menuClassicCollapse : .menuCollapse }
 
-    @MainActor static var current: MenuStyle { MenuStyle(rawValue: AppSettings.shared[.menuStyle]) ?? .floating }
+    @MainActor static var current: MenuStyle { MenuStyle(rawValue: AppSettings.shared[.menuStyle]) ?? .classic }
 }
 
 /// Which room opens first.

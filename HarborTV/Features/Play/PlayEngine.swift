@@ -34,12 +34,14 @@ enum PlayEngine {
     // MARK: Resolve
 
     /// Turns a ranked stream into a request and records which stream it came from.
-    /// - Parameter startAt: nil lets the player resume from saved progress; 0 starts over.
+    /// - Parameters:
+    ///   - startAt: nil lets the player resume from saved progress; 0 starts over.
+    ///   - byHand: the viewer chose this source.
     static func resolve(_ stream: RankedStream, item: MediaItem, episode: Episode?, episodes: [Episode],
-                        startAt: Double? = nil) async throws -> PlaybackRequest {
+                        startAt: Double? = nil, byHand: Bool = false) async throws -> PlaybackRequest {
         var request = try await withThrowingTaskGroup(of: PlaybackRequest.self) { group in
             group.addTask {
-                try await StreamResolver.resolveDetailed(stream, item: item, episode: episode, episodes: episodes).request
+                try await StreamResolver.resolveDetailed(stream, item: item, episode: episode, episodes: episodes, byHand: byHand).request
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(PlayAutoRule.resolveTimeout))
@@ -61,7 +63,7 @@ enum PlayEngine {
         if let service = services.first(where: { stream.facts.cached[$0] == true }) ?? services.first {
             return "Checking \(service.name)…"
         }
-        return "Asking the streaming server…"
+        return preferences.remoteServerURL == nil ? "Looking for people who share it…" : "Asking the streaming server…"
     }
 
     /// The request for a copy on one of the user's media servers.
@@ -95,7 +97,7 @@ enum PlayEngine {
             if pick.map(feed.isInstant) != true, !feed.isComplete {
                 pick = candidates(await feed.waitUntilComplete()).first
             }
-            guard let pick, feed.isInstant(pick) else { return nil }
+            guard let pick, feed.mayStart(pick) else { return nil }
             failed.insert(pick.id)
             if let request = try? await resolve(pick, item: item, episode: episode, episodes: episodes, startAt: startAt) {
                 return request

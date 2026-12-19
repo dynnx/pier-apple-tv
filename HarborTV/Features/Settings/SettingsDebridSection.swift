@@ -10,7 +10,7 @@ struct SettingsDebridSection: View {
     var body: some View {
         let accounts = DebridAccounts.shared
         SettingsStack {
-            Text("Apple TV cannot run a torrent engine. A debrid service downloads torrents on its own servers and hands Pier a normal video link, so results from torrent addons become playable.")
+            Text("A debrid service downloads torrents on its own servers and hands Pier a normal video link. Videos start faster, and other people in a torrent don't see your internet address.")
                 .font(Studio.on ? .studio(Studio.labelSize) : .harborBody).foregroundStyle(theme.inkMuted).fixedSize(horizontal: false, vertical: true)
                 .settingsBlock()
 
@@ -29,7 +29,20 @@ struct SettingsDebridSection: View {
             SettingsLinkRow(symbol: "server.rack", title: "Remote streaming server",
                             detail: "A Stremio streaming server on your network can play torrents without debrid",
                             value: SettingsDebridSection.serverSpec.rowValue) { SettingsDebridSection.serverSpec.route }
-            ToggleRow(symbol: "nosign", title: "Never play torrents", detail: "Hide torrent results even when the server is set",
+
+            SettingsHeading("Torrents")
+            if !settings[.streamTorrentsDisabled] {
+                ToggleRow(symbol: "arrow.down.circle", title: "Play torrents on this Apple TV",
+                          detail: "Used when no debrid service or streaming server has the video. " + TorrentEngine.notice,
+                          isOn: settings.binding(.torrentEngine))
+                if settings[.torrentEngine] {
+                    PickerRow(symbol: "internaldrive", title: "Space for torrents", detail: "Freed when you close the player. Longer videos play too.",
+                              options: TorrentEngine.cacheChoices, selection: settings.binding(.torrentCacheMB)) {
+                        $0 < 1024 ? "\($0) MB" : "\($0 / 1024) GB"
+                    }
+                }
+            }
+            ToggleRow(symbol: "nosign", title: "Never play torrents", detail: "Hides torrents that no debrid service can play",
                       isOn: settings.binding(.streamTorrentsDisabled))
         }
         .task { await accounts.validateAll() }

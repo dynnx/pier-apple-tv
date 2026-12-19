@@ -22,6 +22,7 @@ struct AniListEditorScreen: View {
     @State private var score: Double
     @State private var isSaving = false
     @State private var failure: String?
+    @FocusState private var isOnSave: Bool
     @State private var confirmRemove = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.navigate) private var navigate
@@ -95,10 +96,13 @@ struct AniListEditorScreen: View {
                     }
                     if let failure { SettingsOutcomeLine(outcome: .failed(failure)) }
                     HStack(spacing: 16) {
-                        Button(isSaving ? "Saving…" : "Save", action: save).buttonStyle(.studio(.primary)).disabled(isSaving)
+                        Button(isSaving ? "Saving…" : "Save", action: save).buttonStyle(.studio(.primary)).disabled(isSaving).focused($isOnSave)
                         Button("Cancel") { dismiss() }.buttonStyle(.studio(.secondary))
                     }
+                    // As wide as the rows, or going down from their right side jumps over it.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .focusSection()
+                    .defaultFocus($isOnSave, true, priority: .userInitiated)
                     StudioGroup {
                         if let manga {
                             Button { navigate(.aniListMatch(manga)) } label: {
@@ -143,11 +147,13 @@ struct AniListEditorScreen: View {
                     scoreRow
                     if let failure { SettingsOutcomeLine(outcome: .failed(failure)) }
                     HStack(spacing: 20) {
-                        Button(isSaving ? "Saving…" : "Save", action: save).buttonStyle(HarborButtonStyle(.primary)).disabled(isSaving)
+                        Button(isSaving ? "Saving…" : "Save", action: save).buttonStyle(HarborButtonStyle(.primary)).disabled(isSaving).focused($isOnSave)
                         Button("Cancel") { dismiss() }.buttonStyle(HarborButtonStyle(.secondary))
                     }
                     .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .focusSection()
+                    .defaultFocus($isOnSave, true, priority: .userInitiated)
                     if let manga {
                         Button { navigate(.aniListMatch(manga)) } label: {
                             ListRowLabel(symbol: "arrow.left.arrow.right", title: "This is a different title", showsChevron: true)

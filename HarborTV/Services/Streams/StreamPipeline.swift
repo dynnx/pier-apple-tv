@@ -35,10 +35,12 @@ struct StreamRequestContext: Sendable {
         let series = episode != nil || item.type.isEpisodic
         let year = item.year ?? item.releaseInfo.flatMap { Int($0.prefix(4)) }
         let strict = preferences.filterLevel == .strict
+        // Asked for by the video's own id, so every answer is that video, whatever its row is called.
+        let byVideoID = streamIDs.contains { YouTubeStreams.videoID(addonID: $0) != nil }
         trust = StreamTrustOptions(
             kind: series ? .series : .movie, expectedTitle: item.title, expectedYear: year,
             expectedSeason: episode?.season, expectedEpisode: episode?.number, releaseDate: item.releaseDate,
-            strict: strict, disabled: preferences.filterLevel == .off, isAnime: isAnime, now: now)
+            strict: strict, disabled: preferences.filterLevel == .off || byVideoID, isAnime: isAnime, now: now)
 
         let streamAddons = addons.filter { StreamAddonRules.declaresStream($0) }
         let anyRanked = streamAddons.contains { StreamAddonRules.family($0) == .aiostreams }
@@ -124,7 +126,8 @@ enum StreamPipeline {
             return RankedStream(
                 id: candidate.key, offer: candidate.offer, facts: candidate.facts, score: scored.score, reasons: scored.reasons,
                 tier: StreamScoring.tier(candidate.facts),
-                titleLine: StreamDisplay.titleLine(candidate.facts),
+                titleLine: candidate.offer.youtubeVideo == nil ? StreamDisplay.titleLine(candidate.facts)
+                    : candidate.offer.name?.nilIfEmpty ?? "YouTube",
                 detailLine: StreamDisplay.detailLine(candidate, activeDebrids: active),
                 addon: candidate.addon, addonReturnIndex: candidate.returnIndex,
                 isCached: StreamMarkers.isCached(candidate.offer, candidate.facts, activeDebrids: active),
@@ -313,6 +316,12 @@ enum StreamPipeline {
 
     // MARK: Playability on Apple TV
 
+    /// Why a torrent has no way to play.
+    static func torrentReason(_ p: StreamPreferences) -> String {
+        p.torrentsDisabled ? "Torrents are turned off in settings"
+            : "Torrents need a debrid service, or Play torrents on this Apple TV turned on"
+    }
+
     static func playability(_ offer: StreamOffer, seeders: Int?, _ p: StreamPreferences) -> StreamPlayability {
         if let url = offer.url, !url.isEmpty {
             if url == "#" { return .unsupported(reason: "This addon needs to be configured first") }
@@ -328,9 +337,10 @@ enum StreamPipeline {
                 if let seeders, seeders < 2 { return .unsupported(reason: "No seeders") }
                 return .playable
             }
-            return .unsupported(reason: "Torrents need a debrid service or a streaming server on Apple TV")
+            if p.canRunTorrents { return seeders == 0 ? .unsupported(reason: "No seeders") : .playable }
+            return .unsupported(reason: torrentReason(p))
         }
-        if offer.ytId != nil { return .unsupported(reason: "YouTube streams can't be played on Apple TV") }
+        if offer.youtubeVideo != nil { return .unsupported(reason: StreamDisplay.youTubeNote) }
         if offer.externalUrl != nil { return .unsupported(reason: "Opens in a web browser, which Apple TV doesn't have") }
         return .unsupported(reason: "No playable source")
     }
@@ -338,6 +348,8 @@ enum StreamPipeline {
 
 /// The two text lines a stream row shows.
 enum StreamDisplay {
+    static let youTubeNote = "Opens in YouTube"
+
     static func titleLine(_ facts: ParsedStreamFacts) -> String {
         var parts: [String] = []
         if facts.source.isTheater || facts.source == .scr {
@@ -357,6 +369,7 @@ enum StreamDisplay {
     static func detailLine(_ candidate: StreamCandidate, activeDebrids: [DebridService]) -> String {
         let facts = candidate.facts
         var parts = [candidate.addon.name]
+        if candidate.offer.youtubeVideo != nil { parts.append(youTubeNote) }
         if let size = facts.size { parts.append(StreamFormat.bytes(size)) }
         if facts.videoCodec != .other { parts.append(facts.videoCodec.rawValue) }
         let cachedOn = activeDebrids.filter { facts.cached[$0] == true }

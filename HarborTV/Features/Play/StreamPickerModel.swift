@@ -57,7 +57,11 @@ final class StreamPickerModel {
     var startOver = false
 
     private(set) var resolvingID: String?
-    private(set) var resolvingCaption: String?
+    private var caption: String?
+    /// People and speed while a torrent opens here, else who is being asked.
+    var resolvingCaption: String? { TorrentEngine.shared.openingLine ?? caption }
+    /// A torrent that waits for a yes to the address notice.
+    var askingAbout: RankedStream?
     private(set) var failure: PlayPickerFailure?
     private(set) var failedIDs: Set<String> = []
     private(set) var auto: AutoState = .off
@@ -106,6 +110,7 @@ final class StreamPickerModel {
     func stop() {
         resolveTask?.cancel()
         cancelAuto()
+        TorrentEngine.shared.releaseSoon()
     }
 
     /// Asks the addons again, optionally with a looser trust filter (upstream's "Search wider" / "Show everything").
@@ -212,7 +217,7 @@ final class StreamPickerModel {
 
     /// Streams came back but none can play on this device.
     var onlyUnsupported: Bool {
-        !collection.streams.isEmpty && collection.best == nil && !collection.streams.contains { $0.playability.isPlayable } && copies.isEmpty
+        !collection.streams.isEmpty && collection.best == nil && !collection.streams.contains { $0.playability.isPlayable || $0.offer.youtubeVideo != nil } && copies.isEmpty
     }
 
     /// The fix for an unplayable stream, when a setting solves it.
@@ -250,10 +255,10 @@ final class StreamPickerModel {
         resolveTask?.cancel()
         failure = nil
         resolvingID = stream.id
-        resolvingCaption = PlayEngine.resolvingCaption(for: stream, preferences: feed?.preferences ?? .current())
+        caption = PlayEngine.resolvingCaption(for: stream, preferences: feed?.preferences ?? .current())
         resolveTask = Task {
             do {
-                let request = try await PlayEngine.resolve(stream, item: item, episode: episode, episodes: episodes, startAt: startAt)
+                let request = try await PlayEngine.resolve(stream, item: item, episode: episode, episodes: episodes, startAt: startAt, byHand: true)
                 guard !Task.isCancelled else { return }
                 resolvingID = nil
                 PlayerPresenter.shared.play(request)
@@ -270,7 +275,7 @@ final class StreamPickerModel {
         resolveTask?.cancel()
         failure = nil
         resolvingID = Self.rowID(copy)
-        resolvingCaption = "Asking \(copy.connection.name)…"
+        caption = "Asking \(copy.connection.name)…"
         resolveTask = Task {
             do {
                 let request = try await PlayEngine.resolve(copy, item: item, episode: episode, episodes: episodes, startAt: startAt)
@@ -291,7 +296,14 @@ final class StreamPickerModel {
         resolvingID = nil
     }
 
+    /// The viewer read the notice and wants to play.
+    func agreeToTorrents(_ stream: RankedStream) {
+        AppSettings.shared[.torrentNoticeShown] = true
+        select(stream)
+    }
+
     private func fail(_ stream: RankedStream, _ error: Error) {
+        if case StreamResolveError.torrentNotice = error { askingAbout = stream; return }
         failedIDs.insert(stream.id)
         var failure = PlayPickerFailure(message: error.localizedDescription, suggestion: nextBest(after: stream.id))
         if case StreamResolveError.unsupported(let reason) = error, let remedy = Self.remedy(for: reason) {
@@ -368,10 +380,10 @@ final class StreamPickerModel {
                 return
             }
             let pool = candidates(excluding: failedIDs)
-            if feed.isSettled(candidates: pool), let pick = pool.first, feed.isInstant(pick) {
+            if feed.isSettled(candidates: pool), let pick = pool.first, feed.mayStart(pick) {
                 launch(PlayAutoTarget(source: .stream(pick), title: pick.titleLine, detail: pick.detailLine))
             } else if feed.isComplete || clock.timeIntervalSince(autoStartedAt) >= PlayAutoRule.giveUp {
-                // Nothing that starts instantly: the viewer chooses.
+                // Nothing that can start by itself: the viewer chooses.
                 cancelAuto()
             }
         case .starting(let target, let startsAt):
@@ -386,6 +398,11 @@ final class StreamPickerModel {
             case .failure(let error):
                 guard case .starting = auto, !Task.isCancelled, !(error is CancellationError) else { return }
                 autoResolve = nil
+                if case StreamResolveError.torrentNotice = error, case .stream(let stream) = target.source {
+                    askingAbout = stream
+                    cancelAuto()
+                    return
+                }
                 switch target.source {
                 case .stream(let stream): failedIDs.insert(stream.id)
                 case .server(let copy): failedIDs.insert(Self.rowID(copy))

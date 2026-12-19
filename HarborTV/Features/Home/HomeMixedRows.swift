@@ -217,8 +217,11 @@ struct HomeStreamingRow: View {
     let services: [HomeRailSection]
     /// Brings the whole row into view: the tabs alone would leave their cards below the screen.
     var reveal: () -> Void = {}
+    /// Loads the chosen service's titles, where Home's own rows don't.
+    var request: ((String) -> Void)?
 
     @State private var model = HomeModel.shared
+    @Environment(\.rowGutter) private var gutter
     @FocusState private var tab: String?
     @Namespace private var space
     @Environment(\.navigate) private var navigate
@@ -233,7 +236,9 @@ struct HomeStreamingRow: View {
                 cards(chosen)
                     .focusSection()
             }
-            .onChange(of: [chosen.id, chosen.items == nil ? "waiting" : ""], initial: true) { model.request(chosen.id, with: services.map(\.id)) }
+            .onChange(of: [chosen.id, chosen.items == nil ? "waiting" : ""], initial: true) {
+                if let request { request(chosen.id) } else { model.request(chosen.id, with: services.map(\.id)) }
+            }
         }
     }
 
@@ -254,7 +259,7 @@ struct HomeStreamingRow: View {
                 .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 4)
             }
         }
-        .padding(.leading, Metrics.gutter)
+        .padding(.leading, gutter)
         .frame(maxWidth: .infinity, alignment: .leading)
         .focusSection()
         // Coming up from any card lands on the chosen service, not on the one that happens to be nearest.
@@ -299,7 +304,7 @@ struct HomeStreamingRow: View {
             HStack(spacing: Studio.cardGap) {
                 ForEach(0..<5, id: \.self) { _ in StudioSkeleton().frame(width: Studio.wideSize.width, height: Studio.wideSize.height) }
             }
-            .padding(.leading, Metrics.gutter)
+            .padding(.leading, gutter)
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
         }

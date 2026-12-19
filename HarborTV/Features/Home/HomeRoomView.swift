@@ -18,8 +18,9 @@ struct HomeRoomView: View {
 
     var body: some View {
         let settings = AppSettings.shared
-        let sections = model.sections
-        let resume = HomeLayout.isHidden(HomeRowID.continueWatching)
+        let tiles = HomeTileStore.isShown ? HomeTileStore.tiles : nil
+        let sections = tiles == nil ? model.sections : []
+        let resume = tiles == nil && HomeLayout.isHidden(HomeRowID.continueWatching)
             ? [] : Array(WatchingItem.current(LibraryStore.shared.continueWatching).prefix(Self.continueWatchingCards))
         let needsKey = !MetadataService.hasTMDB
         let needsAccount = !StremioAccount.shared.isSignedIn
@@ -28,7 +29,11 @@ struct HomeRoomView: View {
         ScrollViewReader { page in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-                    header(HomeHeroSlide.slides(resume: Studio.on ? resume : [], featured: model.hero))
+                    if let tiles {
+                        tileHeader(HomeTiles.leadBanner(tiles), resume)
+                    } else {
+                        header(!HomeBanner.isOn ? [] : HomeHeroSlide.slides(resume: Studio.on ? resume : [], featured: model.hero))
+                    }
                     if showBanner {
                         HomeSetupBanner(needsKey: needsKey, needsAccount: needsAccount)
                     }
@@ -37,10 +42,14 @@ struct HomeRoomView: View {
                     } else if Festive.spooktoberOn {
                         SeasonBanner(season: .spooktober)
                     }
-                    if !resume.isEmpty {
+                    if tiles == nil, !resume.isEmpty {
                         HomeContinueWatchingRow(items: resume)
                     }
-                    if Studio.on {
+                    if let tiles {
+                        HomeTilesView(tiles: HomeTiles.leadBanner(tiles) == nil ? tiles : Array(tiles.dropFirst()), resume: resume) { id in
+                            withAnimation(.studio()) { page.scrollTo(id, anchor: Self.low) }
+                        }
+                    } else if Studio.on {
                         studioRows(sections, page: page)
                     } else {
                         if ParentalGate.allows(room: .manga), !HomeLayout.isHidden(HomeRowID.continueReading) {
@@ -55,6 +64,7 @@ struct HomeRoomView: View {
                         if ParentalGate.allows(room: .manga), !HomeLayout.isHidden(HomeRowID.newChapters) {
                             MangaUpdatesRail()
                         }
+                        ForEach(HomeSources.all.filter { !HomeLayout.isHidden($0.rowID) }) { HomeSourceRow(source: $0) }
                         if Festive.homeOn {
                             SeasonHomeRow(season: .christmas)
                         } else if Festive.spooktoberOn {
@@ -71,7 +81,13 @@ struct HomeRoomView: View {
                             .onAppear { model.request(section.id) }
                         }
                     }
-                    if sections.isEmpty, model.hasContent || model.failed {
+                    if let tiles {
+                        if tiles.isEmpty {
+                            StatusView(symbol: "square.grid.2x2", title: "Nothing here yet", message: "Add your first tile.", actionTitle: "Add tile") {
+                                navigate(HomeTileEditor.route())
+                            }
+                        }
+                    } else if sections.isEmpty, model.hasContent || model.failed {
                         emptyState(hasResume: !resume.isEmpty)
                     }
                     footer
@@ -91,6 +107,7 @@ struct HomeRoomView: View {
                     await LibraryStore.shared.refresh()
                     await AniListLibrary.shared.refreshIfStale()
                     model.refreshStaleEpisodes()
+                    model.refreshStaleBanner()
                     try? await Task.sleep(for: Self.continueWatchingPoll)
                 }
             }
@@ -137,14 +154,7 @@ struct HomeRoomView: View {
 
     @ViewBuilder
     private func ownRow(_ id: String) -> some View {
-        switch id {
-        case HomeRowID.continueReading: ContinueReadingRow(title: HomeLayout.name(id) ?? "Continue reading")
-        case HomeRowID.newEpisodes: if !model.newEpisodes.isEmpty { HomeNewEpisodesRow(episodes: model.newEpisodes) }
-        case HomeRowID.comingUp: if !model.comingUp.isEmpty { HomeComingUpRow(entries: model.comingUp) }
-        case HomeRowID.sports: HomeSportsRow()
-        case HomeRowID.newChapters: MangaUpdatesRail()
-        default: EmptyView()
-        }
+        if let source = HomeSources.all.first(where: { $0.rowID == id }) { HomeSourceRow(source: source) } else { HomeOwnRow(id: id) }
     }
 
     @ViewBuilder
@@ -163,8 +173,22 @@ struct HomeRoomView: View {
                 .padding(.top, 70 + StudioMenu.headroom)
         } else if !slides.isEmpty {
             HomeHeroView(slides: slides)
-        } else if !model.hasContent {
+        } else if !model.hasContent, HomeBanner.isOn {
             HomeHeroSkeleton()
+        } else {
+            RoomTitle(title: "Home").padding(.top, 70 + StudioMenu.headroom)
+        }
+    }
+
+    /// The top of a Home made of tiles: its first banner when that is as wide as the page.
+    @ViewBuilder
+    private func tileHeader(_ lead: HomeTile?, _ resume: [WatchingItem]) -> some View {
+        let rows = HomeTileModel.Rows()
+        let slides = lead.map { HomeTilesView.slides($0, rows, resume: resume) } ?? []
+        if !slides.isEmpty {
+            HomeHeroView(slides: slides)
+        } else if let lead, HomeTileModel.shared.shows(lead, rows, watching: false) {
+            HomeHeroSkeleton().onAppear { HomeTileModel.shared.request(lead, rows) }
         } else {
             RoomTitle(title: "Home").padding(.top, 70 + StudioMenu.headroom)
         }
@@ -193,7 +217,7 @@ struct HomeRoomView: View {
         HStack {
             Spacer()
             Button {
-                navigate(Route(id: "home-customize") { HomeCustomizeView() })
+                navigate(HomeTileStore.isShown ? HomeTileEditor.route() : Route(id: "home-customize") { HomeCustomizeView() })
             } label: {
                 Label("Customize Home", systemImage: "slider.horizontal.3")
             }

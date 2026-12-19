@@ -43,6 +43,8 @@ final class HomeModel {
     private var top10Title = ""
     /// The service chosen in Studio's "Streaming" row, until Harbor is opened again.
     var streamingTab: String?
+    /// Grows every time the rows are built anew.
+    private(set) var build = 0
     /// Bumped when the saved arrangement changes so `sections` recomputes.
     private var layoutRevision = 0
 
@@ -51,7 +53,13 @@ final class HomeModel {
     @ObservationIgnored private var finalized: Set<String> = []
     @ObservationIgnored private var seen: Set<String> = []
     @ObservationIgnored private var failures = 0
-    @ObservationIgnored private var heroReady = false
+    private var heroReady = false
+    /// The banner choice the hero on screen was picked for.
+    @ObservationIgnored private var heroChoice = ""
+    /// What the published lists answered; an empty answer means Home's own rows fill the banner.
+    @ObservationIgnored private var feeds: [HomeBanner.Feed: [MediaItem]] = [:]
+    @ObservationIgnored private var feedsLoading: Set<HomeBanner.Feed> = []
+    @ObservationIgnored private var feedsLoadedAt = Date.distantPast
     @ObservationIgnored private var hydratedHero: [String: MediaItem] = [:]
     @ObservationIgnored private var episodesByShow: [String: [Episode]] = [:]
     /// Every unseen new episode, also the ones behind a show's card.
@@ -91,13 +99,15 @@ final class HomeModel {
 
     /// Studio's whole Home in order, Harbor's own rows included and hidden rows too, for Customize Home.
     var pageSpecs: [HomeRowSpec] {
-        let byID = Dictionary((Self.ownSpecs + specs).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byID = Dictionary((Self.ownSpecs + Self.sourceSpecs + specs).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         _ = layoutRevision
         return HomeLayout.page(own: Self.ownRows, rows: specs.map(\.id)).compactMap { byID[$0] }
     }
 
     /// The own rows this profile may see.
-    private static var ownRows: [String] {
+    private static var ownRows: [String] { allowedOwnRows + HomeSources.all.map(\.rowID) }
+
+    static var allowedOwnRows: [String] {
         HomeRowID.own.filter { id in
             switch id {
             case HomeRowID.continueReading, HomeRowID.newChapters: ParentalGate.allows(room: .manga)
@@ -105,6 +115,25 @@ final class HomeModel {
             default: true
             }
         }
+    }
+
+    /// What Pier calls one of its own rows.
+    static func ownTitle(_ id: String) -> String { ownSpecs.first { $0.id == id }?.title ?? id }
+
+    /// Whether one of those rows draws anything now.
+    func ownRowHasContent(_ id: String) -> Bool {
+        switch id {
+        case HomeRowID.continueReading: !ReadingItem.current().isEmpty
+        case HomeRowID.newEpisodes: !newEpisodes.isEmpty
+        case HomeRowID.comingUp: !comingUp.isEmpty
+        case HomeRowID.sports: HomeSportsRow.isWanted
+        case HomeRowID.newChapters: !MangaUpdates.shared.unread.isEmpty
+        default: false
+        }
+    }
+
+    private static var sourceSpecs: [HomeRowSpec] {
+        HomeSources.all.map { HomeRowSpec(id: $0.rowID, title: $0.title, subtitle: "Added by you", kind: .titles) { [] } }
     }
 
     private static let ownSpecs: [HomeRowSpec] = [
@@ -118,8 +147,8 @@ final class HomeModel {
     /// Studio's Home as drawn: the ids of the own rows and rails, in order.
     var page: [String] {
         _ = layoutRevision
-        let rails = Set(sections.map(\.id)), own = Set(HomeRowID.own)
-        return HomeLayout.page(own: Self.ownRows, rows: specs.map(\.id)).filter { own.contains($0) ? !HomeLayout.isHidden($0) : rails.contains($0) }
+        let rails = Set(sections.map(\.id)), own = Self.ownRows
+        return HomeLayout.page(own: own, rows: specs.map(\.id)).filter { own.contains($0) ? !HomeLayout.isHidden($0) : rails.contains($0) }
     }
 
     private var shownSpecs: [HomeRowSpec] {
@@ -158,9 +187,17 @@ final class HomeModel {
 
     /// The answers for the hero are not in yet, and nothing being watched stands in for it.
     var heroIsComing: Bool {
-        guard !heroReady, hero.isEmpty, !(hasContent && specs.isEmpty) else { return false }
+        if HomeTileStore.isShown {
+            // Only a banner that opens the page is waited for, and a mix has its first titles while something is being watched.
+            guard isFindingHero, let lead = HomeTiles.leadBanner(HomeTileStore.tiles) else { return false }
+            return lead.source == HomeTiles.picks || (lead.source == HomeTiles.mix && WatchingItem.current(LibraryStore.shared.continueWatching).isEmpty)
+        }
+        guard isFindingHero, !(hasContent && specs.isEmpty) else { return false }
         return HomeLayout.isHidden(HomeRowID.continueWatching) || WatchingItem.current(LibraryStore.shared.continueWatching).isEmpty
     }
+
+    /// The featured titles are not in yet.
+    var isFindingHero: Bool { !heroReady && hero.isEmpty }
 
     /// Called when the room appears. The first call restores the snapshot and starts loading.
     func start() {
@@ -172,11 +209,12 @@ final class HomeModel {
     /// Rebuild the spec list and reload. Rails on screen stay until their replacement arrives.
     func rebuild() { rebuild(restoringSnapshot: false) }
 
-    /// The arrangement (order / hidden rows) changed: re-run de-duplication over what is loaded.
+    /// The arrangement (order / hidden rows / banner) changed: re-run de-duplication over what is loaded.
     func layoutChanged() {
         layoutRevision &+= 1
         finalized = []
-        seen = Set(hero.map(\.id))
+        if heroChoice != HomeBanner.choice { heroReady = false }
+        seen = heroReady ? Set(hero.map(\.id)) : []
         settle()
         requestEager()
     }
@@ -214,13 +252,16 @@ final class HomeModel {
     private func rebuild(restoringSnapshot: Bool) {
         HomeLayout.adoptOldChoices()
         generation &+= 1
+        build &+= 1
         isClassic = AppSettings.shared[.homeClassicMode]
         specs = HomeRowCatalog.specs(classic: isClassic)
         raw = [:]; loading = []; finalized = []; seen = []; failures = 0
         emptyIDs = []
         failed = false
-        heroReady = isClassic
-        if isClassic { hero = [] }
+        heroReady = isClassic || !HomeBanner.isWanted
+        heroChoice = HomeBanner.choice
+        feeds = [:]
+        if heroReady { hero = [] }
         let live = Set(specs.map(\.id))
         display = display.filter { live.contains($0.key) }
         if restoringSnapshot { restoreSnapshot() }
@@ -229,7 +270,9 @@ final class HomeModel {
     }
 
     private func requestEager() {
-        for spec in specs where spec.heroRank != nil { load(spec) }
+        if !heroReady { _ = heroTitles() }
+        // The tiles load their own rows.
+        guard !HomeTileStore.isShown else { hasContent = true; return }
         for spec in shownSpecs.prefix(Self.eagerRows) { load(spec) }
         if specs.isEmpty { hasContent = true }
     }
@@ -254,10 +297,10 @@ final class HomeModel {
     /// Finalizes rows strictly top to bottom, so what a row drops as "already shown above" never changes afterwards.
     private func settle() {
         if !heroReady {
-            let sources = specs.filter { $0.heroRank != nil }
-            guard sources.allSatisfy({ raw[$0.id] != nil }) else { return }
-            pickHero(from: sources.sorted { ($0.heroRank ?? 0) < ($1.heroRank ?? 0) })
+            guard let titles = heroTitles() else { return }
+            show(titles)
             heroReady = true
+            heroChoice = HomeBanner.choice
         }
         let shown = shownSpecs
         for (index, spec) in shown.enumerated() where !finalized.contains(spec.id) {
@@ -319,14 +362,61 @@ final class HomeModel {
 
     // MARK: Hero
 
-    private func pickHero(from sources: [HomeRowSpec]) {
+    /// The banner's titles, or nil while what it shows is still loading (which this starts): the row picked for it, else the
+    /// published list, else Home's own rows.
+    private func heroTitles() -> [MediaItem]? {
+        guard !isClassic, HomeBanner.isWanted else { return [] }
+        if let source = HomeBanner.source, let spec = spec(shared: source) {
+            guard let items = raw[spec.id] else { load(spec); return nil }
+            let picked = HomeBanner.slides(ParentalGate.visible(items), limit: Self.heroSlides)
+            if !picked.isEmpty { return picked }
+        }
+        // The published lists are not made for children.
+        let feed = HomeBanner.feed
+        if feed != .classic, !ParentalGate.isActive {
+            guard let items = feeds[feed] else { load(feed); return nil }
+            let picked = HomeBanner.slides(items, limit: Self.heroSlides)
+            if !picked.isEmpty { return picked }
+        }
+        let sources = specs.filter { $0.heroRank != nil }.sorted { ($0.heroRank ?? 0) < ($1.heroRank ?? 0) }
+        for spec in sources { load(spec) }
+        return sources.allSatisfy { raw[$0.id] != nil } ? mixed(sources) : nil
+    }
+
+    private func load(_ feed: HomeBanner.Feed) {
+        guard feedsLoading.insert(feed).inserted else { return }
+        Task { [weak self] in
+            let items = await HomeBanner.load(feed)
+            guard let self else { return }
+            self.feedsLoading.remove(feed)
+            self.feeds[feed] = items
+            self.feedsLoadedAt = Date()
+            self.settle()
+        }
+    }
+
+    /// A Home that stays open asks the published list again after a few hours.
+    func refreshStaleBanner() {
+        guard started, heroReady, !feeds.isEmpty, Date().timeIntervalSince(feedsLoadedAt) > HomeBanner.freshFor else { return }
+        feeds = [:]
+        heroReady = false
+        _ = heroTitles()
+    }
+
+    /// The row a shared name means here, also an addon's that Home leaves out because Harbor has the same one.
+    func spec(shared name: String) -> HomeRowSpec? {
+        guard let id = HomeNames.current.own(name) else { return nil }
+        return specs.first { $0.id == id } ?? HomeRowCatalog.addonSpecs(dedupAgainst: nil).first { $0.id == id }
+    }
+
+    /// One title from each source row first, backdrops preferred, then topped up from the rows in order.
+    private func mixed(_ sources: [HomeRowSpec]) -> [MediaItem] {
         var picked: [MediaItem] = []
         var ids = Set<String>()
         func take(_ item: MediaItem) {
             guard picked.count < Self.heroSlides, item.backdrop != nil || item.poster != nil, ids.insert(item.id).inserted else { return }
             picked.append(item)
         }
-        // One title from each source row first, backdrops preferred, then top up from the rows in order.
         for spec in sources {
             let items = raw[spec.id] ?? []
             if let first = items.first(where: { $0.backdrop != nil && !ids.contains($0.id) }) ?? items.first(where: { !ids.contains($0.id) }) {
@@ -336,8 +426,12 @@ final class HomeModel {
         for spec in sources where picked.count < Self.heroSlides {
             for item in raw[spec.id] ?? [] { take(item) }
         }
-        seen.formUnion(ids)
-        guard !picked.isEmpty else { return }
+        return picked
+    }
+
+    private func show(_ picked: [MediaItem]) {
+        seen.formUnion(picked.map(\.id))
+        guard !picked.isEmpty || !HomeBanner.isWanted else { return }
         hero = picked.map { hydratedHero[$0.id] ?? $0 }
         hydrateHero(picked)
     }
@@ -369,7 +463,9 @@ final class HomeModel {
     private func scheduleNewEpisodes() {
         guard started else { return }
         episodesTask?.cancel()
-        let wantsNew = !HomeLayout.isHidden(HomeRowID.newEpisodes), wantsComing = Studio.on && !HomeLayout.isHidden(HomeRowID.comingUp)
+        let tiled = HomeTileStore.isShown ? HomeTiles.rows(HomeTileStore.tiles) : []
+        let wantsNew = tiled.contains(HomeRowID.newEpisodes) || !HomeLayout.isHidden(HomeRowID.newEpisodes)
+        let wantsComing = tiled.contains(HomeRowID.comingUp) || (Studio.on && !HomeLayout.isHidden(HomeRowID.comingUp))
         if !wantsNew { newEpisodes = [] }
         if !wantsComing { comingUp = [] }
         guard wantsNew || wantsComing else { return }
@@ -420,7 +516,7 @@ final class HomeModel {
     private var signature: String {
         let settings = AppSettings.shared
         return [
-            isClassic ? "classic" : "harbor",
+            isClassic ? "classic" : "harbor", HomeBanner.choice,
             MetadataService.hasTMDB ? "tmdb" : "cinemeta",
             settings[.region], settings[.metadataLanguage],
             specs.map(\.id).joined(separator: ","),

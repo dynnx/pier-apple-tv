@@ -40,8 +40,14 @@ struct MangaProgressEntry: Codable, Hashable, Identifiable {
     var totalPages: Int
     var updatedAt: Date
     var completed: Bool = false
+    /// Only where it isn't told by the id or a match: a title that came from another device.
+    var anilistID: Int?
 
-    var summary: MangaSummary { MangaSummary(id: id, title: title, cover: cover) }
+    var summary: MangaSummary {
+        var out = MangaSummary(id: id, title: title, cover: cover)
+        out.anilistID = anilistID
+        return out
+    }
     var fraction: Double { totalPages > 0 ? min(1, Double(page + 1) / Double(totalPages)) : 0 }
     /// The total is unknown for a place that came from the iPhone without one.
     var pageText: String { totalPages > 0 ? "page \(page + 1) of \(totalPages)" : "page \(page + 1)" }
@@ -118,6 +124,7 @@ enum MangaLayout {
     static func mode(for mangaID: String) -> MangaReaderMode {
         let settings = AppSettings.shared, series = MangaTracking.shared.series(mangaID), usual = settings[.mangaReaderMode]
         if let picked = settings[.mangaLayouts][series].flatMap(MangaReaderMode.init) { return picked }
+        if Comics.isComic(mangaID) { return usual == .strip ? .paged : usual }
         guard settings[.mangaAutoLayout] else { return usual }
         if settings[.mangaWebtoons].contains(series) { return .strip }
         switch MangaTracking.shared.country(mangaID) {
@@ -141,7 +148,7 @@ enum MangaLayout {
 
     /// Whether the pages themselves may still change the layout.
     static func isOpen(for mangaID: String) -> Bool {
-        AppSettings.shared[.mangaAutoLayout] && AppSettings.shared[.mangaLayouts][MangaTracking.shared.series(mangaID)] == nil
+        AppSettings.shared[.mangaAutoLayout] && !Comics.isComic(mangaID) && AppSettings.shared[.mangaLayouts][MangaTracking.shared.series(mangaID)] == nil
     }
 
     static func noteWebtoon(_ mangaID: String) {

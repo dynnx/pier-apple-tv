@@ -12,6 +12,10 @@ final class TVCloudHome: CloudHome {
 
     let ages = [3, 5, 7, 9, 12]
     let firstCanBeKid = true
+    var asksWho: Bool {
+        get { settings[.askWhoAtLaunch] }
+        set { settings[.askWhoAtLaunch] = newValue }
+    }
     var firstID: String { settings.profiles.contains { $0.id == "default" } ? "default" : settings.profiles[0].id }
     var activeID: String { settings.activeProfileID }
     var isSettling: Bool { RemoteSync.shared.isSettling }
@@ -49,6 +53,8 @@ final class TVCloudHome: CloudHome {
         guard !ParentalGate.isActive, !isSettling else { return nil }
         return RemoteSync.shared.openSealedForCloud()
     }
+    /// Nobody can tell which titles suit a child.
+    func openLibrary() -> (any LibraryShelf)? { ParentalGate.isActive || isSettling ? nil : MangaShelf.shared }
     func closeSealed(news: Bool) { RemoteSync.shared.closeForCloud() }
 }
 

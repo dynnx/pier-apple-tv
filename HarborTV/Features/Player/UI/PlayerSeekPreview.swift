@@ -22,9 +22,9 @@ final class PlayerSeekPreviewModel {
     @ObservationIgnored private var discarded = false
 
     /// Thumbnails need a finite, seekable stream with a picture, and the viewer's permission. A live channel
-    /// never gets a second connection.
+    /// never gets a second connection, and a torrent would have to fetch other pieces than the ones that play.
     private static func allowed(_ session: PlayerSession) -> Bool {
-        AppSettings.shared[.playerSeekPreviews] && !session.isLive && session.isSeekable && session.state.duration > 30
+        AppSettings.shared[.playerSeekPreviews] && !session.isLive && !TorrentEngine.shared.serves(session.request) && session.isSeekable && session.state.duration > 30
             && session.state.hasVideo && session.phase == .playing
     }
 

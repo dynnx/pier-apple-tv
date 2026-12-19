@@ -166,11 +166,12 @@ private struct HomeContinueCard: View {
 /// Recently aired episodes of shows in Continue Watching.
 struct HomeNewEpisodesRow: View {
     let episodes: [HomeNewEpisode]
+    var title: String? = nil
 
     @Environment(\.navigate) private var navigate
 
     var body: some View {
-        CardRow(title: HomeLayout.name(HomeRowID.newEpisodes) ?? (Studio.on ? "New releases" : "New for you"),
+        CardRow(title: title ?? HomeLayout.name(HomeRowID.newEpisodes) ?? (Studio.on ? "New releases" : "New for you"),
                 subtitle: Studio.on ? nil : "From shows you're watching", items: episodes, id: \.id) { card in
             if Studio.on {
                 HomeArtCard(item: card.show, image: card.episode.thumbnail, line: line(card), showsLogo: false, label: "New", spoken: card.episode.title) {
@@ -212,11 +213,12 @@ struct HomeNewEpisodesRow: View {
 /// The next episode of each followed show that has one in the coming two weeks.
 struct HomeComingUpRow: View {
     let entries: [CalendarEntry]
+    var title: String? = nil
 
     @Environment(\.navigate) private var navigate
 
     var body: some View {
-        CardRow(title: HomeLayout.name(HomeRowID.comingUp) ?? "Coming up", items: entries, id: \.id, spacing: 30) { entry in
+        CardRow(title: title ?? HomeLayout.name(HomeRowID.comingUp) ?? "Coming up", items: entries, id: \.id, spacing: 30) { entry in
             HomeDayCard(entry: entry) { navigate(.detail(entry.item)) }
         }
     }

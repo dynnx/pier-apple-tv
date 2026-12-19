@@ -275,13 +275,14 @@ struct StudioRowSkeleton: View {
     var size: CGSize = Metrics.posterSize
     /// Lines under the cards, for rows that show names.
     var showsTitles = false
+    @Environment(\.rowGutter) private var gutter
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.headerGap) {
             if let title {
                 StudioRowHeader(title: title)
             } else {
-                StudioSkeleton(radius: 8).frame(width: 280, height: 32).padding(.horizontal, Metrics.gutter)
+                StudioSkeleton(radius: 8).frame(width: 280, height: 32).padding(.horizontal, gutter)
             }
             HStack(alignment: .top, spacing: Studio.cardGap) {
                 ForEach(0..<max(2, Int(1900 / size.width) + 1), id: \.self) { _ in
@@ -291,7 +292,7 @@ struct StudioRowSkeleton: View {
                     }
                 }
             }
-            .padding(.horizontal, Metrics.gutter)
+            .padding(.horizontal, gutter)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()

@@ -3,13 +3,14 @@ import SwiftUI
 /// The Addons room: discover community addons, browse the directory, manage what is installed.
 struct AddonsRoomView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case discover, browse, installed
+        case discover, browse, installed, works
         var id: String { rawValue }
         var title: String {
             switch self {
             case .discover: return "Discover"
             case .browse: return "Browse"
             case .installed: return "Installed"
+            case .works: return "What works with Pier"
             }
         }
         var symbol: String {
@@ -17,6 +18,7 @@ struct AddonsRoomView: View {
             case .discover: return "sparkles"
             case .browse: return "square.grid.2x2"
             case .installed: return "checkmark.circle"
+            case .works: return "info.circle"
             }
         }
     }
@@ -47,6 +49,8 @@ struct AddonsRoomView: View {
                     AddonsBrowsePane(state: browse)
                 case .installed:
                     AddonsInstalledPane(showDiscover: { pane = .discover })
+                case .works:
+                    WorksWithPane()
                 }
             }
             .padding(.top, 40)
@@ -67,7 +71,7 @@ struct AddonsRoomView: View {
 
     private var studioHeader: some View {
         VStack(alignment: .leading, spacing: 30) {
-            StudioPageHeader(title: "Addons", subtitle: "\(store.addons.count) installed · community index by stremio-addons.net") {
+            StudioPageHeader(title: "Addons", subtitle: "\(store.addons.count) installed · Stremio list by stremio-addons.net") {
                 HStack(spacing: 16) {
                     Button { navigate(.ownServers) } label: { Label("Your servers", systemImage: "books.vertical") }
                         .buttonStyle(.studio(size: .small))
@@ -88,7 +92,7 @@ struct AddonsRoomView: View {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Addons").font(.harborTitle).foregroundStyle(theme.ink)
-                    Text("\(store.addons.count) installed · community index by stremio-addons.net")
+                    Text("\(store.addons.count) installed · Stremio list by stremio-addons.net")
                         .font(.harborCaption).foregroundStyle(theme.inkSubtle)
                 }
                 Spacer(minLength: 20)

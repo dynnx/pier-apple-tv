@@ -225,6 +225,8 @@ extension SettingKey where Value == [String] {
 
 extension SettingKey where Value == Bool {
     static let onboardingDone = SettingKey("general.onboardingDone", default: false, scope: .global)
+    /// Ask who's watching when Pier opens. This Apple TV's own.
+    static let askWhoAtLaunch = SettingKey("general.askWhoAtLaunch", default: true, scope: .global)
     /// Show adult addons and adult catalog content.
     static let showAdult = SettingKey("general.showAdult", default: false)
     static let reduceMotion = SettingKey("appearance.reduceMotion", default: false)

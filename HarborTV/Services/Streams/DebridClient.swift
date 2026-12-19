@@ -106,6 +106,9 @@ enum DebridTransport {
     /// Sends a request and returns the status with whatever JSON came back; services signal errors in both.
     static func call(_ method: String = "GET", _ url: String, headers: [String: String] = [:],
                      form: [(String, String)]? = nil, json: JSONValue? = nil, timeout: TimeInterval = 20) async throws -> DebridResponse {
+        #if DEBUG
+        let url = pretend(url)
+        #endif
         guard let target = URL(string: url) else { throw DebridFailure("network-error") }
         var request = URLRequest(url: target)
         request.httpMethod = method
@@ -131,6 +134,28 @@ enum DebridTransport {
             throw DebridFailure("network-error")
         }
     }
+
+    #if DEBUG
+    /// `PIER_PRETEND_DEBRID=http://127.0.0.1:5091` sends every debrid call to the pretend services on this Mac
+    /// (parity/pretend-debrid), never to the real ones. `PIER_PRETEND_KEYS=rd:good1,tb:refused` are the keys then.
+    static let pretendBase = ProcessInfo.processInfo.environment["PIER_PRETEND_DEBRID"].flatMap { $0.hasPrefix("http://127.0.0.1:") ? $0 : nil }
+    static let pretendKeys: [DebridService: String]? = pretendBase == nil ? nil : ProcessInfo.processInfo.environment["PIER_PRETEND_KEYS"].map { list in
+        var keys: [DebridService: String] = [:]
+        for part in list.split(separator: ",").map({ $0.split(separator: ":", maxSplits: 1).map(String.init) }) where part.count == 2 {
+            if let service = DebridService(rawValue: part[0]) { keys[service] = part[1] }
+        }
+        return keys
+    }
+
+    private static func pretend(_ url: String) -> String {
+        guard let pretendBase else { return url }
+        for (real, name) in [("https://api.real-debrid.com/rest/1.0", "rd"), ("https://api.torbox.app/v1/api", "tb"), ("https://api.alldebrid.com", "ad"),
+                             ("https://www.premiumize.me/api", "pm"), ("https://debrid-link.com/api/v2", "dl")] where url.hasPrefix(real) {
+            return "\(pretendBase)/\(name)\(url.dropFirst(real.count))"
+        }
+        return pretendBase + "/unknown"
+    }
+    #endif
 
     static func pause(_ seconds: Double) async throws {
         try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))

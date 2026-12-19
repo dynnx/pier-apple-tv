@@ -73,6 +73,7 @@ struct CardRow<Data: RandomAccessCollection, ID: Hashable, Card: View>: View {
     @ViewBuilder let card: (Data.Element) -> Card
 
     @Environment(\.steadyRows) private var steady
+    @Environment(\.rowGutter) private var gutter
     @FocusState private var focus: ID?
     /// The card last used, so coming back to the row lands on it.
     @State private var last: ID?
@@ -106,10 +107,10 @@ struct CardRow<Data: RandomAccessCollection, ID: Hashable, Card: View>: View {
             LazyHStack(alignment: .top, spacing: spacing) {
                 ForEach(items, id: id) { content($0) }
             }
-            .padding(.horizontal, Metrics.gutter)
+            .padding(.horizontal, gutter)
             .padding(.vertical, 34)
         }
-        .scrollClipDisabled()
+        .scrollClipDisabled(gutter == Metrics.gutter)
         .padding(.vertical, -34)
     }
 }
@@ -118,6 +119,8 @@ extension EnvironmentValues {
     /// Moving up or down into a `CardRow` lands on its first card, or the one last used there. Otherwise focus goes
     /// to whichever card is nearest, which drags the row sideways to bring that card into view.
     @Entry var steadyRows = false
+    /// The margin at both ends of a row. Rows in a column of their own have a smaller one, and end at its edges.
+    @Entry var rowGutter = Metrics.gutter
 }
 
 struct RowHeader: View {

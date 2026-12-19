@@ -77,14 +77,14 @@ struct TogetherHomeView: View {
     private var relaySection: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsHeading("Relay")
-            Text("Rooms run on a small relay. Use Harbor's public one, or the relay you deployed from Pier on your computer (Settings, Relay).")
+            Text("Rooms run on a small relay. Use the public one, or the relay you deployed from Pier on your computer (Settings, Relay).")
                 .font(.harborCaption).foregroundStyle(theme.inkMuted).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 6)
             Button {
                 relayDraft = TogetherWire.publicRelay
                 saveRelay()
             } label: {
-                Label("Use Harbor's public relay", systemImage: "globe")
+                Label("Use the public relay", systemImage: "globe")
             }
             .buttonStyle(HarborButtonStyle(lead()))
             .disabled(testingRelay)
@@ -214,7 +214,7 @@ struct TogetherHomeView: View {
                 editingRelay = true
             } label: {
                 ListRowLabel(symbol: "antenna.radiowaves.left.and.right", title: "Relay",
-                             detail: TogetherRelayURL.isPublic(store.relayURL) ? "Harbor's public relay" : nil,
+                             detail: TogetherRelayURL.isPublic(store.relayURL) ? "The public relay" : nil,
                              value: TogetherRelayURL.host(store.relayURL), showsChevron: true)
             }
             .buttonStyle(ListRowButtonStyle())

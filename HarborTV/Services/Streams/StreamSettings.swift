@@ -199,11 +199,16 @@ struct StreamPreferences: Sendable {
     var debridKeys: [DebridService: String] = [:]
     var remoteServerURL: String?
     var torrentsDisabled = false
+    /// "Play torrents on this Apple TV", and whether the address notice was agreed to.
+    var torrentEngine = false
+    var torrentNoticeShown = false
 
     var activeDebrids: [DebridService] { DebridService.allCases.filter { debridKeys[$0] != nil } }
     var debridClients: [DebridClient] { activeDebrids.compactMap { service in debridKeys[service].map { DebridClient(service: service, apiKey: $0) } } }
     /// A bare torrent can be played through the remote streaming server.
-    var canStreamTorrents: Bool { remoteServerURL != nil && !torrentsDisabled }
+    var canStreamTorrents: Bool { !torrentsDisabled && (remoteServerURL != nil || (torrentEngine && torrentNoticeShown)) }
+    /// A bare torrent can be played on this Apple TV, after the address notice.
+    var canRunTorrents: Bool { torrentEngine && !torrentsDisabled }
 
     static func current(_ settings: AppSettings = .shared) -> StreamPreferences {
         var p = StreamPreferences()
@@ -238,10 +243,15 @@ struct StreamPreferences: Sendable {
             let key = settings[service.keySetting].trimmingCharacters(in: .whitespacesAndNewlines)
             if !key.isEmpty { p.debridKeys[service] = key }
         }
+        #if DEBUG
+        if let keys = DebridTransport.pretendKeys { p.debridKeys = keys }
+        #endif
         var server = settings[.streamRemoteServerURL].trimmingCharacters(in: .whitespacesAndNewlines)
         while server.hasSuffix("/") { server.removeLast() }
         p.remoteServerURL = server.isEmpty ? nil : server
         p.torrentsDisabled = settings[.streamTorrentsDisabled]
+        p.torrentEngine = settings[.torrentEngine]
+        p.torrentNoticeShown = settings[.torrentNoticeShown]
         return p
     }
 }

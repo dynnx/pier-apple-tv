@@ -29,12 +29,13 @@ enum ReadingItem: Identifiable {
     }
 
     @MainActor
-    static func current() -> [ReadingItem] {
-        let lists = AniListLibrary.shared, links = MangaTracking.shared.links
+    static func current(_ side: ReadingSide? = nil) -> [ReadingItem] {
+        let lists = AniListLibrary.shared, tracking = MangaTracking.shared
         // A series read from two sources is one card, at the place read last.
         var seen = Set<String>()
-        let local = MangaLibraryStore.shared.history.filter { seen.insert(MangaTracking.shared.series($0.id)).inserted }
-        return Array(merge(local, lists.isOnShelves ? lists.continueReading : []) { links[$0]?.anilistID }
+        let fits = side.map(Comics.sorter)
+        let local = MangaLibraryStore.shared.history.filter { (fits?($0.id) ?? true) && seen.insert(MangaTracking.shared.series($0.id)).inserted }
+        return Array(merge(local, lists.isOnShelves && side != .comics ? lists.continueReading : []) { tracking.anilistID($0) }
             .prefix(MangaLibraryStore.continueReadingLimit))
     }
 }
@@ -42,12 +43,14 @@ enum ReadingItem: Identifiable {
 /// The Continue reading rail, for Home and the Manga room. A title in progress opens straight in the reader.
 struct ContinueReadingRow: View {
     var title = "Continue reading"
+    /// Only manga or only comics; nil for both.
+    var side: ReadingSide? = nil
     var onFocus: ((MangaSummary) -> Void)? = nil
     @State private var opening: String?
     @Environment(\.navigate) private var navigate
 
     var body: some View {
-        let items = ReadingItem.current()
+        let items = ReadingItem.current(side)
         if !items.isEmpty {
             CardRow(title: title, items: items, id: \.id) { item in
                 switch item {
@@ -59,7 +62,7 @@ struct ContinueReadingRow: View {
     }
 
     private func local(_ entry: MangaProgressEntry) -> some View {
-        let chapter = entry.chapterNumber.map { "Ch. \($0)" } ?? entry.chapterLabel
+        let chapter = entry.chapterNumber.map { Comics.words("Ch. \($0)", Comics.isComic(entry.id)) } ?? entry.chapterLabel
         return MangaCoverCard(manga: entry.summary, progress: entry.completed ? nil : entry.fraction,
                               badge: opening == entry.id ? "Opening…" : nil,
                               caption: entry.completed ? "\(chapter) · read" : "\(chapter) · \(entry.pageText)",

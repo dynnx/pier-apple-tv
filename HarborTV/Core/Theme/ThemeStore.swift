@@ -247,7 +247,7 @@ extension HarborTheme {
         let colors = theme.colors
         let canvas = parse(colors.canvas).over(ThemeRGBA(r: 0, g: 0, b: 0))
         let accent = parse(colors.accent).over(canvas)
-        self.init(id: theme.id, name: theme.name, blurb: theme.credit.map { "By \($0)." } ?? "Made in Pier on a computer.",
+        self.init(id: theme.id, name: theme.name, blurb: theme.credit.map { "By \($0)." } ?? "Your own theme.",
                   canvas: canvas.color, surface: parse(colors.surface).over(canvas).color, elevated: parse(colors.elevated).over(canvas).color,
                   raised: parse(colors.raised).over(canvas).color,
                   ink: parse(colors.ink).readable(on: canvas, 4.5).color, inkMuted: parse(colors.inkMuted).readable(on: canvas, 3).color,

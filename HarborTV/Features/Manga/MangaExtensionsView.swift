@@ -123,6 +123,7 @@ struct MangaExtensionsView: View {
                     StatusView(symbol: "lock", title: "Extensions are off in a kid profile", message: "Pier can't check what they show.")
                 } else {
                     if !MangaExtensions.installed.isEmpty || !ForeignAddons.installed.isEmpty || !VideoSites.added.isEmpty { installed }
+                    community
                     add
                     if !inbox.isEmpty { results }
                     if !picks.missing.isEmpty { recommended }
@@ -140,6 +141,15 @@ struct MangaExtensionsView: View {
                            search = ""
                            Task { await inbox.read(asking) }
                        }, ReadingChoice(title: "Cancel", role: .cancel)])
+    }
+
+    private var community: some View {
+        ReadingGroup(title: "Find more") {
+            Button { navigate(.communityAddons()) } label: {
+                ListRowLabel(symbol: "magnifyingglass", title: "Community extensions", detail: "Films, anime, manga, comics, books and video sites", showsChevron: true)
+            }
+            .buttonStyle(ListRowButtonStyle())
+        }
     }
 
     // MARK: Added
@@ -218,6 +228,8 @@ struct MangaExtensionsView: View {
                 Text("One extension or a list of them, made for Pier (books), Seanime, Nuvio, Sora, Mangayomi, Aidoku, LNReader or Grayjay. Nothing is added until you choose it.")
                     .font(.harborCaption).foregroundStyle(theme.readingQuiet)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
             problem(inbox.failure)
         }
     }
@@ -393,7 +405,10 @@ struct MangaExtensionDetail: View {
                     ForEach([item.manifest.description, item.manifest.notes].compactMap { $0?.nilIfEmpty }, id: \.self) {
                         Text($0).font(.harborLabel).foregroundStyle(theme.inkMuted)
                     }
-                    ExtensionRows { ToggleRow(symbol: "power", title: "Use this extension", isOn: Binding(get: { item.isEnabled }, set: { MangaExtensions.setEnabled(id, $0) })) }
+                    ExtensionRows {
+                        ToggleRow(symbol: "power", title: "Use this extension", isOn: Binding(get: { item.isEnabled }, set: { MangaExtensions.setEnabled(id, $0) }))
+                        MangaHoldsRow(sourceID: item.sourceID)
+                    }
                     if let fields = item.manifest.userConfig?.fields, !fields.isEmpty {
                         ExtensionRows(isSettings: true) { ForEach(fields) { field($0) } }
                         Button("Save settings") { MangaExtensions.setValues(id, values) }
@@ -464,7 +479,7 @@ struct ForeignAddonDetail: View {
                     }
                     if let text = item.entry.description?.nilIfEmpty { Text(text).font(.harborLabel).foregroundStyle(theme.inkMuted) }
                     if item.entry.format == "seanime-torrent" {
-                        Text("It finds torrents, which play through your debrid account.").font(.harborLabel).foregroundStyle(theme.inkMuted)
+                        Text("It finds torrents. They play through your debrid account, or on this Apple TV without one.").font(.harborLabel).foregroundStyle(theme.inkMuted)
                     }
                     if let problem = item.lastProblem { SettingsOutcomeLine(outcome: .failed("Last problem: " + problem)) }
                     ExtensionRows {
@@ -475,6 +490,7 @@ struct ForeignAddonDetail: View {
                             .buttonStyle(ListRowButtonStyle())
                         }
                         ToggleRow(symbol: "power", title: "Use this extension", isOn: Binding(get: { item.isOn }, set: { ForeignAddons.setOn(id, $0) }))
+                        if item.kind == .manga { MangaHoldsRow(sourceID: item.mangaSource.id) }
                         if let version = item.update {
                             Button(action: update) { ListRowLabel(symbol: "arrow.down.circle", title: isUpdating ? "Updating…" : "Update to v\(version)") }
                                 .buttonStyle(ListRowButtonStyle()).disabled(isUpdating)
@@ -630,7 +646,7 @@ struct MangaSourceBrowseView: View {
     private var popularTag: String? {
         switch source.kind {
         case .mangaDex: return MangaID.qualify(source.id, "md:popular")
-        case .ownServer: return MangaID.qualify(source.id, "")
+        case .ownServer, .freeComics: return MangaID.qualify(source.id, "")
         case .foreign: return MangaID.qualify(source.id, ForeignMangaProvider.popular)
         default: return nil
         }

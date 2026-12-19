@@ -27,6 +27,8 @@ struct SettingsAboutSection: View {
         ("libmpv", "mpv, copyright the mpv developers, is used as a library under the GNU Lesser General Public License version 2.1 or later."),
         ("FFmpeg", "FFmpeg, copyright the FFmpeg developers, is used under the GNU Lesser General Public License version 2.1 or later. FFmpeg is a trademark of Fabrice Bellard."),
         ("Your rights under the LGPL", "These libraries are linked as separate frameworks. Their source code is available from their projects (github.com/mpvkit/MPVKit, mpv.io, ffmpeg.org), and you may replace them with your own builds."),
+        ("Torrents", "Torrents are played with librqbit by Igor Katson (github.com/ikatson/rqbit), in places changed, under the Apache License 2.0 (apache.org/licenses/LICENSE-2.0)."),
+        ("Anime4K", "Upscaling shaders by bloc97 (github.com/bloc97/Anime4K), MIT license."),
         ("Data and artwork", "Metadata and images come from the services you connect: TMDB, Cinemeta, Fanart.tv, OMDb, MDBList, Trakt, Simkl, Kitsu, AniList and the addons you install. This product uses the TMDB API but is not endorsed or certified by TMDB."),
         ("Addons", "Pier shows what the addons you install provide. It hosts no content and is not affiliated with Stremio or any addon author."),
     ]

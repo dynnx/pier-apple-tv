@@ -34,7 +34,9 @@ extension StudioPageHeader where Actions == EmptyView {
 struct StudioRowHeader: View {
     let title: String
     var subtitle: String? = nil
-    var inset: CGFloat = Metrics.gutter
+    /// The margin of the rows it stands with, unless given.
+    var inset: CGFloat? = nil
+    @Environment(\.rowGutter) private var gutter
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -43,7 +45,7 @@ struct StudioRowHeader: View {
             if let subtitle { Text(subtitle).font(.studio(Studio.metaSize)).foregroundStyle(theme.inkMuted) }
         }
         .lineLimit(1)
-        .padding(.horizontal, inset)
+        .padding(.horizontal, inset ?? gutter)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -57,16 +59,17 @@ struct StudioRow<Cards: View>: View {
     var subtitle: String? = nil
     var spacing: CGFloat = Studio.cardGap
     @ViewBuilder var cards: () -> Cards
+    @Environment(\.rowGutter) private var gutter
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.headerGap) {
             if let title { StudioRowHeader(title: title, subtitle: subtitle) }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: spacing, content: cards)
-                    .padding(.horizontal, Metrics.gutter)
+                    .padding(.horizontal, gutter)
                     .padding(.vertical, 34)
             }
-            .scrollClipDisabled()
+            .scrollClipDisabled(gutter == Metrics.gutter)
             .padding(.vertical, -34)
         }
         .focusSection()

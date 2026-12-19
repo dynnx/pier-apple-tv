@@ -619,8 +619,8 @@ enum TopBarSelfTest {
         check(SettingKey.topBarStyle.defaultValue == "icons", "Icons by default")
         check(TopBarStyle(stored: "") == .icons && TopBarStyle(stored: "pill") == .icons, "an unknown style is Icons")
         check(TopBarStyle.allCases.allSatisfy { TopBarStyle(stored: $0.rawValue) == $0 }, "known styles are kept")
-        check(SettingKey.menuPosition.defaultValue == "top", "top by default")
-        check(MenuPosition(stored: "") == .top && MenuPosition(stored: "sideways") == .top, "an unknown position is top")
+        check(SettingKey.menuPosition.defaultValue == "left", "left by default")
+        check(MenuPosition(stored: "") == .left && MenuPosition(stored: "sideways") == .left, "an unknown position is left")
         check(MenuPosition(stored: "left") == .left && MenuPosition(stored: "top") == .top, "a saved position stays")
         let defaults = UserDefaults.standard, profile = AppSettings.shared.activeProfileID
         let names = [SettingKey.menuPosition.name, SettingKey.topBarStyle.name].map { "harbor.p.\(profile).\($0)" }

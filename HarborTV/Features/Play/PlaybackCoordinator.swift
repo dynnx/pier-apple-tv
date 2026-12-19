@@ -155,6 +155,8 @@ enum PlaybackCoordinator {
         choices += ranked.map { stream in
             StreamChoice(id: stream.id, title: stream.titleLine, detail: stream.detailLine, isCurrent: stream.id == current?.id) {
                 try await PlayEngine.resolve(stream, item: item, episode: episode, episodes: episodes)
+            } resolveByHand: {
+                try await PlayEngine.resolve(stream, item: item, episode: episode, episodes: episodes, byHand: true)
             }
         }
         return choices

@@ -24,7 +24,7 @@ enum StreamFilePicker {
     }
 
     private static let videoExtension = StreamRx.i(#"\.(mkv|mp4|avi|mov|m4v|webm|ts|flv|wmv|m2ts|mpg|mpeg|ogv|3gp)(\?|#|$)"#)
-    private static let sampleFile = StreamRx.i(#"(^|[/\\._ -])sample([._ -]|$)"#)
+    private static let sampleFile = StreamRx.i(#"(^|[/\\._ -])sample([/\\._ -]|$)"#)
     private static let seasonDirectory = StreamRx.i(#"^(?:season|s)[ ._-]*0*(\d{1,3})$"#)
     private static let bareEpisode = StreamRx.i(#"^(?:e|ep|episode)?[ ._-]*0*(\d{1,4})(?=$|[ ._-])"#)
     private static let fileExtension = StreamRx.i(#"\.[a-z0-9]{2,4}$"#)
@@ -140,7 +140,10 @@ enum StreamFilePicker {
             if isVideo(paths[indexed]) && matchEpisode([paths[indexed]], hint) == 0 { return .success(indexed) }
         }
 
-        let videos = files.indices.filter { isVideo(paths[$0]) }
+        // A sample carries the same title and episode number as the real file, so it is only ever the last resort.
+        let allVideos = files.indices.filter { isVideo(paths[$0]) }
+        let fullVideos = allVideos.filter { !sampleFile.test(paths[$0]) }
+        let videos = fullVideos.isEmpty ? allVideos : fullVideos
         let pool = videos.isEmpty ? Array(files.indices) : videos
         guard let hint else {
             // A film: the largest file is the feature; samples and extras are smaller.

@@ -12,10 +12,12 @@ enum MangaCatalog {
 
     // MARK: Sources
 
-    /// Every source: MangaDex unless it was switched off, the installed extensions, then the viewer's own servers.
+    /// Every source: MangaDex unless it was switched off, the installed extensions, the viewer's own servers, then the free
+    /// comics. `Comics.sources` gives those of one side.
     static var sources: [MangaSource] {
         (AppSettings.shared[.mangaUsesMangaDex] ? [.mangaDex] : []) + MangaExtensions.usable.map(\.source) + ForeignAddons.usable(.manga).map(\.mangaSource)
             + servers.map { MangaSource(id: $0.id, name: $0.name, kind: .suwayomi, detail: $0.baseURL) } + OwnServers.withManga.map(\.mangaSource)
+            + (AppSettings.shared[.mangaUsesFreeComics] ? [.freeComics] : [])
     }
     static func source(_ id: String) -> MangaSource? { sources.first { $0.id == id } }
 
@@ -64,6 +66,7 @@ enum MangaCatalog {
     /// The source with this id, when it is added and switched on.
     static func provider(id: String) -> (any MangaSourceProvider)? {
         if id == MangaDexProvider.sourceID { return AppSettings.shared[.mangaUsesMangaDex] ? MangaDexProvider.shared : nil }
+        if id == FreeComicsProvider.sourceID { return AppSettings.shared[.mangaUsesFreeComics] ? FreeComicsProvider.shared : nil }
         if id.hasPrefix(MangaExtensions.prefix) { return MangaExtensions.usable.first { $0.sourceID == id }.map { provider($0) } }
         if id.hasPrefix(ForeignAddons.mangaPrefix) { return ForeignAddons.usable(.manga).first { $0.mangaSource.id == id }.map { provider($0) } }
         return servers.first { $0.id == id }.map { provider($0) } ?? OwnServers.manga(id)

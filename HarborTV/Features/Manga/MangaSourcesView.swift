@@ -21,7 +21,7 @@ struct MangaSourcesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 44) {
-                RoomTitle(title: "Manga sources", subtitle: "Where chapters come from. Every manga is in the Manga room; its page shows which of these have it.")
+                RoomTitle(title: "Sources", subtitle: "Where chapters and comics come from. The page of a manga shows which of these have it.")
                 builtIn
                 if !servers.isEmpty { serverList }
                 addForm
@@ -53,12 +53,31 @@ struct MangaSourcesView: View {
                 .buttonStyle(HarborButtonStyle(.secondary, compact: true))
                 .padding(.trailing, Studio.on ? 16 : 0)
             }
+            HStack(spacing: 16) {
+                Button { navigate(.mangaSource(.freeComics)) } label: {
+                    ListRowLabel(symbol: MangaSource.freeComics.symbol, title: MangaSource.freeComics.name, detail: MangaSource.freeComics.detail, showsChevron: true)
+                }
+                .buttonStyle(ListRowButtonStyle())
+                .disabled(!settings[.mangaUsesFreeComics])
+                Button(settings[.mangaUsesFreeComics] ? "Turn off" : "Turn on") {
+                    settings[.mangaUsesFreeComics].toggle()
+                    MangaCatalog.sourcesChanged()
+                }
+                .buttonStyle(HarborButtonStyle(.secondary, compact: true))
+                .padding(.trailing, Studio.on ? 16 : 0)
+            }
             let count = MangaExtensions.installed.count + ForeignAddons.installed.filter { $0.kind == .manga }.count
             Button { navigate(.mangaExtensions) } label: {
                 ListRowLabel(symbol: "puzzlepiece.extension", title: "Extensions", detail: "Manga sources made for Seanime, Mangayomi and Aidoku",
                              value: count == 0 ? "Add" : "\(count) added", showsChevron: true)
             }
             .buttonStyle(ListRowButtonStyle())
+            if !MangaExtensions.isBlocked {
+                Button { navigate(.communityAddons(settings[.readingSide] == .comics ? .comics : .manga)) } label: {
+                    ListRowLabel(symbol: "magnifyingglass", title: "Community extensions", detail: "Manga and comics sites, from public lists", showsChevron: true)
+                }
+                .buttonStyle(ListRowButtonStyle())
+            }
             let own = settings[.ownServers].filter { $0.kind != .audiobookshelf }.count
             Button { navigate(.ownServers) } label: {
                 ListRowLabel(symbol: "books.vertical", title: "Your servers", detail: "Comics and books from Komga, Kavita or an OPDS feed",
@@ -181,7 +200,7 @@ struct MangaSourcesView: View {
             ToggleRow(symbol: "wand.and.stars", title: "Automatic layout", detail: "Webtoons scroll and manga turns pages. A layout you pick while reading is kept for that title.",
                       isOn: settings.binding(.mangaAutoLayout))
             PickerRow(symbol: "book", title: "Usual page layout", options: MangaReaderMode.allCases, selection: settings.binding(.mangaReaderMode)) { $0.title }
-            ToggleRow(symbol: "arrow.left", title: "Right-to-left pages", detail: "On for manga. Turn off for comics and manhwa read left to right.",
+            ToggleRow(symbol: "arrow.left", title: "Right-to-left pages", detail: "For manga. Comics open left to right, whatever this says.",
                       isOn: settings.binding(.mangaReaderRTL))
             ToggleRow(symbol: "rectangle.split.2x1", title: "Keep wide pages alone in double-page layout",
                       detail: "Pairs only two portrait pages, so printed spreads are not split.", isOn: settings.binding(.mangaSmartSpreads))

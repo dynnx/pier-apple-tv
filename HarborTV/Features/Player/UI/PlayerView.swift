@@ -213,6 +213,9 @@ private struct PlayerLoadingBackdrop: View {
                         Text(session.isReconnecting ? "Reconnecting…" : "Loading…").font(.studio(Studio.labelSize)).foregroundStyle(.white.opacity(0.85))
                     }
                     .padding(.top, 22)
+                    if let people = TorrentEngine.shared.line(for: request) {
+                        Text(people).font(.studio(Studio.metaSize)).foregroundStyle(.white.opacity(0.65)).monospacedDigit()
+                    }
                     if let source = request.sourceLabel?.split(separator: "\n").first, !source.isEmpty {
                         Text(source).font(.studio(Studio.metaSize)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                     }
@@ -258,8 +261,9 @@ private struct PlayerStatusLayer: View {
         let state = session.state
         if case .failed = session.phase { return nil }
         if session.showsLoader { return nil }
-        if session.phase == .opening { return session.isReconnecting ? "Reconnecting…" : "Loading…" }
-        if state.pausedForCache { return state.cachePercent > 0 ? "Buffering \(min(99, state.cachePercent))%" : "Buffering…" }
+        let people = TorrentEngine.shared.line(for: session.request).map { "  \($0)" } ?? ""
+        if session.phase == .opening { return (session.isReconnecting ? "Reconnecting…" : "Loading…") + people }
+        if state.pausedForCache { return (state.cachePercent > 0 ? "Buffering \(min(99, state.cachePercent))%" : "Buffering…") + people }
         return nil
     }
 
@@ -312,6 +316,8 @@ private struct PlayerErrorView: View {
     let session: PlayerSession
     @Environment(\.theme) private var theme
     @FocusState private var first: Bool
+    /// The YouTube app did not open: a code to scan instead.
+    @State private var youTubeCode: String?
 
     var body: some View {
         ZStack {
@@ -330,8 +336,10 @@ private struct PlayerErrorView: View {
         ZStack {
             theme.canvas.opacity(0.92).ignoresSafeArea()
             VStack(spacing: 0) {
-                StudioEmpty(symbol: "exclamationmark.triangle", title: failure.title, message: failure.detail)
-                    .padding(.bottom, -24)
+                if let youTubeCode { code(youTubeCode).padding(.bottom, 40) } else {
+                    StudioEmpty(symbol: "exclamationmark.triangle", title: failure.title, message: failure.detail)
+                        .padding(.bottom, -24)
+                }
                 buttons
             }
         }
@@ -341,12 +349,14 @@ private struct PlayerErrorView: View {
         ZStack {
             Color.black.opacity(0.82).ignoresSafeArea()
             VStack(spacing: 26) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 64)).foregroundStyle(theme.danger)
-                Text(failure.title).font(.harborTitle).foregroundStyle(theme.ink).multilineTextAlignment(.center)
-                if let detail = failure.detail {
-                    Text(detail).font(.harborBody).foregroundStyle(theme.inkMuted)
-                        .multilineTextAlignment(.center).lineLimit(3).frame(maxWidth: 1100)
+                if let youTubeCode { code(youTubeCode) } else {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 64)).foregroundStyle(theme.danger)
+                    Text(failure.title).font(.harborTitle).foregroundStyle(theme.ink).multilineTextAlignment(.center)
+                    if let detail = failure.detail {
+                        Text(detail).font(.harborBody).foregroundStyle(theme.inkMuted)
+                            .multilineTextAlignment(.center).lineLimit(3).frame(maxWidth: 1100)
+                    }
                 }
                 buttons.padding(.top, 14)
             }
@@ -354,16 +364,37 @@ private struct PlayerErrorView: View {
         }
     }
 
+    private func code(_ link: String) -> some View {
+        VStack(spacing: 24) {
+            QRCodeView(string: link, size: 320)
+            Text("YouTube didn't open on this Apple TV. Scan the code to watch on your phone.")
+                .font(.harborBody).foregroundStyle(theme.inkMuted)
+        }
+    }
+
+    private func openYouTube(_ id: String) {
+        let link = "www.youtube.com/watch?v=\(id)"
+        guard let url = URL(string: "youtube://\(link)") else { return }
+        UIApplication.shared.open(url) { opened in
+            Task { @MainActor in if !opened { youTubeCode = "https://\(link)" } }
+        }
+    }
+
     private var buttons: some View {
         HStack(spacing: 28) {
-            if failure.canTryAnotherStream {
-                Button("Try another stream") { session.tryAnotherStream() }
+            if let id = failure.youtubeID, youTubeCode == nil {
+                Button("Open in YouTube") { openYouTube(id) }
                     .buttonStyle(HarborButtonStyle(.primary))
                     .focused($first)
             }
+            if failure.canTryAnotherStream {
+                Button("Try another stream") { session.tryAnotherStream() }
+                    .buttonStyle(HarborButtonStyle(failure.youtubeID == nil ? .primary : .secondary))
+                    .modifier(FocusWhen(focus: $first, active: failure.youtubeID == nil))
+            }
             Button("Retry") { session.retry() }
-                .buttonStyle(HarborButtonStyle(failure.canTryAnotherStream ? .secondary : .primary))
-                .modifier(FocusWhen(focus: $first, active: !failure.canTryAnotherStream))
+                .buttonStyle(HarborButtonStyle(failure.canTryAnotherStream || failure.youtubeID != nil ? .secondary : .primary))
+                .modifier(FocusWhen(focus: $first, active: !failure.canTryAnotherStream && failure.youtubeID == nil))
             Button("Close") { session.close() }
                 .buttonStyle(HarborButtonStyle(.secondary))
         }
@@ -425,6 +456,7 @@ enum PlayerStats {
         let speed = state.cacheSpeed > 0 ? " · " + PlayerTimeFormat.bitrate(state.cacheSpeed * 8) : ""
         lines.append(("Cache", String(format: "%.0f s", state.cacheDuration) + speed))
         if session.smartPicture != .off { lines.append(("Smart picture", session.smartPictureLevel == .off ? "Resting" : session.smartPictureLevel.label)) }
+        if session.anime4K != .off { lines.append(("Anime4K", session.anime4KStrength == .none ? "Resting" : session.anime4K.label + (session.anime4KStrength == .light ? ", light" : ""))) }
         if !compact { lines.append(("Output", PlayerAudioSession.outputDescription)) }
         return lines
     }

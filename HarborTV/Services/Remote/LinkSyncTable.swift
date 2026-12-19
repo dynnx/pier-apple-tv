@@ -521,6 +521,9 @@ enum LinkSyncTable {
         }, keep: { carry in
             if let data = try? JSONEncoder().encode(carry) { UserDefaults.standard.set(data, forKey: "home.sharedCarry." + settings.activeProfileID) }
         }))
+        // What the top banner shows, rows the viewer added and a Home built from tiles (`parity/shared/KEYS.md`). They name rows by
+        // their shared names, also on this Apple TV, so nothing is lost when an addon is missing here.
+        all += HomeLink.lines
         return all
     }
 

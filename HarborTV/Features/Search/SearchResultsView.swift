@@ -28,7 +28,10 @@ struct SearchResultsView: View {
         } else {
             empty
         }
-        if ParentalGate.allows(room: .manga), !model.kidMode { MangaResultsRail(query: model.shownQuery) }
+        if ParentalGate.allows(room: .manga), !model.kidMode {
+            MangaResultsRail(query: model.shownQuery)
+            ComicResultsRail(query: model.shownQuery)
+        }
     }
 
     // MARK: Studio
@@ -40,7 +43,7 @@ struct SearchResultsView: View {
             case .anime: hasAnimeRoom
             case .people: model.hasTMDB
             case .channels: !isHidden(.live) && ParentalGate.allows(room: .live) && IPTVStore.shared.hasPlaylists
-            case .manga: ParentalGate.allows(room: .manga)
+            case .manga, .comics: ParentalGate.allows(room: .manga)
             }
         }
     }
@@ -68,10 +71,11 @@ struct SearchResultsView: View {
             } else {
                 empty
             }
-        } else if kind != .manga {
+        } else if kind != .manga, kind != .comics {
             studioKind
         }
         if kinds.contains(.manga), !model.kidMode, kind == .all || kind == .manga { MangaResultsRail(query: model.shownQuery) }
+        if kinds.contains(.comics), !model.kidMode, kind == .all || kind == .comics { ComicResultsRail(query: model.shownQuery) }
     }
 
     /// One quiet line, always as tall, so the rows under it never jump.
@@ -79,6 +83,8 @@ struct SearchResultsView: View {
         HStack(spacing: 14) {
             if kind == .manga {
                 Text("Matches from your manga sources show up here.")
+            } else if kind == .comics {
+                Text("Matches from your comics sources show up here.")
             } else if model.isSearching {
                 ProgressView().scaleEffect(0.7).frame(width: 28, height: 28)
                 Text("Searching")
@@ -246,7 +252,7 @@ struct SearchResultsView: View {
 
 /// What Studio's pills over the results keep.
 private enum SearchKind: CaseIterable {
-    case all, movies, shows, anime, people, channels, manga
+    case all, movies, shows, anime, people, channels, manga, comics
 
     var title: String {
         switch self {
@@ -257,6 +263,7 @@ private enum SearchKind: CaseIterable {
         case .people: "People"
         case .channels: "Channels"
         case .manga: "Manga"
+        case .comics: "Comics"
         }
     }
 
@@ -270,7 +277,7 @@ private enum SearchKind: CaseIterable {
         case .movies: type == .movie
         case .shows: type == .series || type == .tv || (type == .anime && !animeApart)
         case .anime: type == .anime
-        case .people, .channels, .manga: false
+        case .people, .channels, .manga, .comics: false
         }
     }
 }

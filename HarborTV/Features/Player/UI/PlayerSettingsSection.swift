@@ -109,6 +109,12 @@ struct PlayerSettingsSection: View {
                           options: PlayerVideoQuality.allCases, selection: settings.binding(.playerVideoQuality)) { $0.label }
                 PickerRow(symbol: "wand.and.stars.inverse", title: "Smart picture", detail: "Sharper, smoother video. It rests for live TV and turns itself down if a video stutters.",
                           options: PlayerSmartPicture.allCases, selection: settings.binding(.playerSmartPicture)) { $0.label }
+                PickerRow(symbol: "wand.and.rays", title: "Anime4K upscaling", detail: "Cleans up and enlarges anime while it plays. It turns itself down if a video stutters.",
+                          options: PlayerAnime4K.allCases, selection: settings.binding(.playerAnime4K)) { $0.label }
+                if settings[.playerAnime4K] != .off {
+                    ToggleRow(symbol: "film", title: "Anime4K for anime only", detail: "Other videos play without it, unless you choose it in the player",
+                              isOn: settings.binding(.playerAnime4KAnimeOnly))
+                }
                 PickerRow(symbol: "slider.horizontal.3", title: "Picture look", detail: "Fine tune it in the player, under Video",
                           options: ["custom"] + PlayerPictureLook.all.map(\.id), selection: look) { id in
                     PlayerPictureLook.all.first { $0.id == id }?.name ?? "Custom"

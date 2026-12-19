@@ -600,7 +600,7 @@ var HarborFormats = (() => {
   });
 
   // raw:src/assets/addon-formats/harbor-ebook-runtime.js
-  var harbor_ebook_runtime_default = `// Harbor's own book extensions, made the same in every Harbor app. Hand written, not built: it runs as
+  var harbor_ebook_runtime_default = `// Harbor's own book extensions, made the same in every Pier app. Hand written, not built: it runs as
 // text inside the plugin sandbox (the Mac's worker, JavaScriptCore on the iPhone and Apple TV), so it
 // uses nothing but the language. The format is described in src/lib/addon-formats/harbor-ebook/README.md.
 //
@@ -2533,6 +2533,8 @@ function __hyFilters(ext, tagId) {
   var fl;
   try { fl = ext.getFilterList(); } catch (e) { return []; }
   if (!Array.isArray(fl)) return [];
+  // Mangayomi starts a choice at its first entry when the source doesn't say.
+  fl.forEach(function (x) { if (x && Array.isArray(x.values) && x.state === undefined) x.state = 0; });
   // Sources read their own filters by position, so without a tag they still get the untouched list.
   var m = /^(\d+):(\d+)$/.exec(String(tagId || ""));
   if (!m) return fl;

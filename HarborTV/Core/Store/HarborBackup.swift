@@ -29,7 +29,7 @@ struct HarborBackup: Codable {
 
     /// Names (after the profile) that never leave this Apple TV.
     private static let never = ["stremio.", "trakt.session", "simkl.session", "anilist.session", "mal.session", "mediaServer.", "remote.",
-                                "subling.sync", "subling.local", "manga.removals", "manga.pending", "general.onboardingDone"]
+                                "subling.sync", "subling.local", "manga.removals", "manga.pending", "general.onboardingDone", "general.askWhoAtLaunch"]
     /// Names that can hold a login or a key.
     private static let sensitive = ["keys.", "debrid.", "addons.", "iptv.playlists", "iptv.active", "manga.servers", "manga.extensions", "manga.coverHeaders",
                                     "streams.remoteServerUrl", "together.relayURL", "anilist.clientId", "mal.clientId", "metadata.posterBaseURL", "play.sourceMemory"]

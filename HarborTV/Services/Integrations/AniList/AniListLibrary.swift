@@ -58,6 +58,7 @@ final class AniListLibrary {
 
     func refreshIfStale(after seconds: TimeInterval = 300) async {
         await MangaTracking.shared.retryPending()     // MyAnimeList may be linked on its own
+        Task { await MangaTracking.shared.fillCountries() }
         guard AniListAPI.session != nil else { return }
         if let lastSync, Date().timeIntervalSince(lastSync) < seconds { return }
         await refresh()

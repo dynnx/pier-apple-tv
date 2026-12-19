@@ -199,6 +199,15 @@ extension AniListAPI {
         return entry
     }
 
+    /// Where manga come from: AniList id → "JP", "KR", "CN" …
+    static func countries(of ids: [Int]) async throws -> [Int: String] {
+        let data = try await read("query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: MANGA) { id countryOfOrigin } } }",
+                                  ["ids": .array(ids.map { .number(Double($0)) })])
+        return (data["Page"]?["media"]?.array ?? []).reduce(into: [:]) { out, media in
+            if let id = media["id"]?.int, let country = media["countryOfOrigin"]?.string { out[id] = country }
+        }
+    }
+
     static func search(_ text: String, _ kind: AniListEntry.Kind) async throws -> [AniListEntry] {
         let data = try await read("query ($q: String) { Page(perPage: 25) { media(type: \(kind.rawValue), search: $q, sort: SEARCH_MATCH) { \(mediaFields) } } }",
                                   ["q": .string(text)])

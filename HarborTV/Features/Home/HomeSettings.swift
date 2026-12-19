@@ -50,6 +50,8 @@ enum HomeRowID {
     static let renamed = ["reading": continueReading, "sports": sports]
     /// Harbor's own rows in the order they lead Home in Studio, where they can be moved like any other.
     static let own = [continueReading, newEpisodes, comingUp, sports, newChapters]
+    /// One of those, or a row the viewer added: not a list of titles, so it has no numbers and feeds no banner.
+    static func isOwn(_ id: String) -> Bool { own.contains(id) || HomeSources.isSource(id) }
     static let top10Today = "tmdb-top10-today"
     static let airingToday = "tmdb-airing-today"
     static let animeRows = ["a-tmdb-crunchyroll", "a-tmdb-netflix", "a-tmdb-manga", "a-tmdb-long"]
@@ -177,5 +179,6 @@ enum HomeLayout {
         AppSettings.shared.reset(.homeExtraRows)
         AppSettings.shared.reset(.homeRowNames)
         AppSettings.shared.reset(.homeNumberedRows)
+        AppSettings.shared.reset(.homeHeroSource)
     }
 }

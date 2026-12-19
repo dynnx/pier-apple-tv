@@ -13,6 +13,10 @@ enum StreamResolveError: LocalizedError, Sendable {
     /// The torrent does not clearly contain the requested episode.
     case episodeNotFound
     case streamingServer(reason: String)
+    /// The torrent could not be opened on this Apple TV.
+    case torrent(reason: String)
+    /// Ask first: nobody agreed yet that others in a torrent see the internet address here.
+    case torrentNotice
 
     var errorDescription: String? {
         switch self {
@@ -23,7 +27,8 @@ enum StreamResolveError: LocalizedError, Sendable {
         case .debrid(let service, let failure): return "\(service.name): \(failure.errorDescription ?? failure.code)"
         case .invalidLink: return "The source returned a placeholder instead of the video"
         case .episodeNotFound: return "This torrent does not clearly contain the episode"
-        case .streamingServer(let reason): return reason
+        case .streamingServer(let reason), .torrent(let reason): return reason
+        case .torrentNotice: return TorrentEngine.notice + " Choose it from the title's list of sources to play it."
         }
     }
 }
@@ -33,6 +38,7 @@ struct ResolvedStream: Sendable {
         case direct
         case debrid(DebridService)
         case streamingServer
+        case torrent
     }
     var request: PlaybackRequest
     var route: Route
@@ -50,9 +56,21 @@ enum StreamResolver {
         try await resolveDetailed(stream, item: item, episode: episode).request
     }
 
-    /// - Parameter episodes: the show's episodes in play order, carried into the request for next/previous.
+    enum TorrentWay { case debrid, server, own }
+
+    /// The ways to play a torrent, in order. Debrid always goes first. What it doesn't have goes to the streaming server,
+    /// else to this Apple TV, but then only for a source the viewer chose: the app's own pick goes on to the next one.
+    static func ways(debrid: Bool, server: Bool, own: Bool, byHand: Bool) -> [TorrentWay] {
+        var ways: [TorrentWay] = debrid ? [.debrid] : []
+        if server { ways.append(.server) } else if own, byHand || !debrid { ways.append(.own) }
+        return ways
+    }
+
+    /// - Parameters:
+    ///   - episodes: the show's episodes in play order, carried into the request for next/previous.
+    ///   - byHand: the viewer chose this source.
     static func resolveDetailed(_ stream: RankedStream, item: MediaItem, episode: Episode?, episodes: [Episode] = [],
-                                preferences: StreamPreferences = .current()) async throws -> ResolvedStream {
+                                byHand: Bool = false, preferences: StreamPreferences = .current()) async throws -> ResolvedStream {
         let offer = stream.offer
         let hintedName = offer.behaviorHints?.filename?.nilIfEmpty
 
@@ -68,6 +86,9 @@ enum StreamResolver {
             request.bingeGroup = offer.behaviorHints?.bingeGroup
             let name = filename?.nilIfEmpty ?? stream.filename
             StreamResolvedFiles.shared.remember(name, for: request.id)
+            #if DEBUG
+            print("[Stream] \(item.title) \(episode?.code ?? "") plays by \(route): \(name ?? "")")
+            #endif
             return ResolvedStream(request: request, route: route, filename: name, filesize: filesize)
         }
 
@@ -90,9 +111,12 @@ enum StreamResolver {
         let expectedSize = offer.behaviorHints?.videoSize ?? (seriesRequest ? nil : stream.facts.size)
         var lastError: StreamResolveError?
         var uncachedOn: [DebridService] = []
+        var refused: [DebridService: DebridFailure] = [:]
 
         // Services known to hold the torrent go first.
         let clients = preferences.debridClients
+        let ways = ways(debrid: !clients.isEmpty, server: preferences.remoteServerURL != nil && !preferences.torrentsDisabled,
+                        own: preferences.canRunTorrents, byHand: byHand)
         let ordered = clients.filter { stream.facts.cached[$0.service] == true } + clients.filter { stream.facts.cached[$0.service] != true }
         for client in ordered {
             try Task.checkCancellation()
@@ -103,17 +127,20 @@ enum StreamResolver {
                     lastError = .invalidLink
                     continue
                 }
+                await DebridNotice.show(refused)
                 return finish(link.url, headers: [:], route: .debrid(client.service), filename: link.filename, filesize: link.filesize)
             } catch let failure as DebridFailure {
                 if failure.isNotCached { uncachedOn.append(client.service) }
                 else if failure.code == StreamFilePickFailure.episodeUnconfirmed.rawValue { lastError = .episodeNotFound }
                 else { lastError = .debrid(service: client.service, failure: failure) }
+                if failure.isAccountProblem { refused[client.service] = failure }
             }
         }
 
-        if let base = preferences.remoteServerURL, !preferences.torrentsDisabled {
+        if ways.contains(.server), let base = preferences.remoteServerURL {
             do {
                 let served = try await StreamingServer(base: base).stream(hash: hash, offer: offer, hint: hint, seriesRequest: seriesRequest)
+                await DebridNotice.show(refused)
                 return finish(served.url, headers: [:], route: .streamingServer, filename: served.filename, filesize: served.filesize)
             } catch let error as StreamResolveError {
                 if clients.isEmpty { throw error }
@@ -121,10 +148,24 @@ enum StreamResolver {
             }
         }
 
+        if ways.contains(.own) {
+            // An account that needs a look is said first: it is no reason to play around debrid, unless another service
+            // answered that it doesn't have the torrent.
+            if let first = ordered.first(where: { refused[$0.service] != nil }), let failure = refused[first.service] {
+                if uncachedOn.isEmpty { throw StreamResolveError.debrid(service: first.service, failure: failure) }
+                await DebridNotice.show(refused)
+            }
+            guard preferences.torrentNoticeShown else { throw StreamResolveError.torrentNotice }
+            let served = try await TorrentEngine.shared.open(hash: hash, offer: offer, hint: hint, seriesRequest: seriesRequest)
+            let resolved = finish(served.url, headers: [:], route: .torrent, filename: served.filename, filesize: served.filesize)
+            await TorrentEngine.shared.hold(served.ticket, for: resolved.request.id)
+            return resolved
+        }
+
         if let lastError { throw lastError }
         if !uncachedOn.isEmpty { throw StreamResolveError.notCached(services: uncachedOn) }
         throw StreamResolveError.unsupported(reason: StreamPipeline.playability(offer, seeders: stream.facts.seeders, preferences).reason
-            ?? "Torrents need a debrid service or a streaming server on Apple TV")
+            ?? StreamPipeline.torrentReason(preferences))
     }
 
     /// The file name of a request this resolver produced (PlaybackRequest has no field for it).
@@ -148,6 +189,7 @@ enum StreamResolver {
         var parts = [stream.titleLine, stream.addon.name]
         if case .debrid(let service) = route { parts.append(service.name) }
         if route == .streamingServer { parts.append("Streaming server") }
+        if route == .torrent { parts.append("Torrent") }
         if let size = stream.facts.size { parts.append(StreamFormat.bytes(size)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -157,6 +199,20 @@ enum StreamResolver {
             if source.hasPrefix("tracker:") { return String(source.dropFirst(8)) }
             if source.hasPrefix("dht:") { return nil }
             return trackerURL.test(source) ? source : nil
+        }
+    }
+}
+
+/// Says once for each service that its account was refused, when something else played instead.
+@MainActor
+enum DebridNotice {
+    private static var said: [DebridService: String] = [:]
+
+    static func show(_ refused: [DebridService: DebridFailure]) {
+        for (service, failure) in refused where said[service] != failure.code {
+            said[service] = failure.code
+            InAppBanners.shared.show(InAppBanner(id: "debrid-\(service.rawValue)", symbol: "key", title: "\(service.name) was skipped",
+                                                 message: "\(failure.errorDescription ?? failure.code). Check it in Settings."))
         }
     }
 }
@@ -182,8 +238,8 @@ final class StreamResolvedFiles: @unchecked Sendable {
     }
 }
 
-/// A Stremio streaming server on the user's network (`server.js`, port 11470), which runs the torrent engine
-/// Apple TV cannot.
+/// A Stremio streaming server on the user's network (`server.js`, port 11470), which plays torrents for
+/// the Apple TV.
 struct StreamingServer: Sendable {
     let base: String
 

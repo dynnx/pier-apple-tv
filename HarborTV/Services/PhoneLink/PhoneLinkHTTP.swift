@@ -90,7 +90,7 @@ enum PhoneLinkHTTPParser {
     static let maxHeaderBytes = 8 * 1024
     static let maxBodyBytes = 64 * 1024
     /// Routes that take more than that. A paired iPhone's choices; channel lists and keys arrive sealed, a third longer.
-    static let largeBodies = ["/api/restore": 2 * 1024 * 1024, "/remote/v1/sync": 512 * 1024, "/remote/v1/vault": 700 * 1024]
+    static let largeBodies = ["/api/restore": 2 * 1024 * 1024, "/remote/v1/sync": 512 * 1024, "/remote/v1/manga/sync": 512 * 1024, "/remote/v1/vault": 700 * 1024]
     static let maxTargetBytes = 2048
     static let maxHeaderCount = 64
 

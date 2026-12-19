@@ -108,6 +108,7 @@ struct BrowseTileRow<Element, ID: Hashable, Card: View>: View {
     var seeAllSize = CGSize(width: 225, height: 225)
     let onSeeAll: () -> Void
     @ViewBuilder let card: (Element) -> Card
+    @Environment(\.rowGutter) private var gutter
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.on ? Studio.headerGap : 18) {
@@ -117,10 +118,10 @@ struct BrowseTileRow<Element, ID: Hashable, Card: View>: View {
                     ForEach(items, id: id) { card($0) }
                     SeeAllCard(size: seeAllSize, action: onSeeAll)
                 }
-                .padding(.horizontal, Metrics.gutter)
+                .padding(.horizontal, gutter)
                 .padding(.vertical, 34)
             }
-            .scrollClipDisabled()
+            .scrollClipDisabled(gutter == Metrics.gutter)
             .padding(.vertical, -34)
         }
         .focusSection()

@@ -24,6 +24,8 @@ struct StreamChoice: Hashable, Identifiable {
     var isCurrent: Bool = false
     /// Produces the request to play; resolving a debrid link can take a moment.
     var resolve: () async throws -> PlaybackRequest
+    /// The same when the viewer picked it, where that may go further than the app does by itself.
+    var resolveByHand: (() async throws -> PlaybackRequest)? = nil
 
     static func == (a: StreamChoice, b: StreamChoice) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }

@@ -31,12 +31,43 @@ extension PlayerSession {
         return (order.firstIndex(of: ceiling) ?? 0) < (order.firstIndex(of: smartPicture) ?? 0) ? ceiling : smartPicture
     }
 
+    // MARK: Anime4K
+
+    /// How much of Anime4K each kind of video still played smoothly with, since the app started.
+    private static var anime4KCeilings: [String: PlayerAnime4K.Strength] = [:]
+
+    /// A mode picked in the player counts for this video whatever the settings say.
+    var anime4K: PlayerAnime4K {
+        if let anime4KPicked { return anime4KPicked }
+        let settings = AppSettings.shared
+        return isAnime || !settings[.playerAnime4KAnimeOnly] ? settings[.playerAnime4K] : .off
+    }
+    var anime4KRest: String? {
+        PlayerAnime4K.restReason(isLive: isLive, video: state.video, inPictureInPicture: (engine as? MPVEngine)?.isFrameOutput ?? false)
+    }
+    /// What runs now.
+    var anime4KStrength: PlayerAnime4K.Strength {
+        guard anime4K != .off, anime4KRest == nil, let video = state.video else { return .none }
+        return PlayerSession.anime4KCeilings[smartCase(video)] ?? .full
+    }
+
+    /// Picking a mode is also a fresh try for a video it was turned down for.
+    func setAnime4K(_ mode: PlayerAnime4K) {
+        if let video = state.video { PlayerSession.anime4KCeilings[smartCase(video)] = nil }
+        anime4KPicked = mode
+        AppSettings.shared[.playerAnime4K] = mode
+        refreshPicture()
+    }
+
     /// Tells the engine about the dials and smart picture, when anything changed.
     func refreshPicture() {
         guard let engine = engine as? MPVEngine else { return }
-        let orders = state.video.map {
+        var orders = state.video.map {
             PlayerSmartPlan.orders(smartPictureLevel, dials: picture, video: $0, isAnime: isAnime, quality: AppSettings.shared[.playerVideoQuality])
         } ?? PlayerPictureOrders(picture: picture)
+        orders.shaders = anime4K.files(anime4KStrength).compactMap(PlayerAnime4K.path)
+        // Anime4K sharpens by itself; only what the viewer asked for comes on top.
+        if !orders.shaders.isEmpty { orders.picture.sharpness = picture.sharpness }
         guard orders != appliedPicture else { return }
         // A new engine starts out neutral.
         if appliedPicture != nil || orders != PlayerPictureOrders() { engine.applyPicture(orders) }
@@ -47,8 +78,16 @@ extension PlayerSession {
     /// Heartbeat: keeps the picture in step with the video, and turns smart picture down when frames come too late.
     func followPicture(_ state: PlayerEngineState, now: Date) {
         refreshPicture()
-        let level = smartPictureLevel
-        guard level != .off, let video = state.video, pictureGuard.check(state, now: now) else { return }
+        let level = smartPictureLevel, strength = anime4KStrength
+        guard level != .off || strength != .none, let video = state.video, pictureGuard.check(state, now: now) else { return }
+        // The heavier of the two goes first.
+        if strength != .none {
+            PlayerSession.anime4KCeilings[smartCase(video)] = strength.weaker
+            show(notice: strength.weaker == .none ? "Anime4K is off for this video, so it plays smoothly"
+                : "Anime4K turned down, so the video plays smoothly")
+            refreshPicture()
+            return
+        }
         PlayerSession.smartCeilings[smartCase(video)] = level.weaker
         show(notice: level.weaker == .off ? "Smart picture is off for this video, so it plays smoothly"
             : "Smart picture turned down, so the video plays smoothly")

@@ -219,7 +219,7 @@ extension PlayerSession {
         if soundSync.isOn { return soundSync.stop() }
         guard state.subtitleID != nil else { return show(notice: "Turn subtitles on first.") }
         let track = state.audioTracks.first { $0.id == state.audioID } ?? state.audioTracks.first(where: \.isSelected), delay = subtitleDelay
-        var source = MadeSound.Source(url: request.audioURL ?? request.url, headers: request.headers)
+        var source = MadeSound.Source(url: request.audioURL ?? movedURL ?? request.url, headers: request.headers)
         if request.audioURL == nil { source.track = track?.ffIndex }
         source.language = track?.lang
         soundSync.start(source, language: track?.lang, sample: { [weak self] in

@@ -7,139 +7,50 @@ import Foundation
 /// a Suwayomi server are told apart by their AniList entry, since every device names its servers itself.
 @MainActor
 enum RemoteManga {
-    private static let readingLimit = 60, followLimit = 200
-
     // MARK: Ids
 
     /// The id the iPhone knows a title or chapter by; nil when it can't know it.
     static func shared(_ id: String) -> String? {
-        guard let routed = MangaID.route(id), routed.server == MangaDexProvider.sourceID || routed.server.hasPrefix(MangaExtensions.prefix) else { return nil }
+        guard let routed = MangaID.route(id), isKnown(routed.server) else { return nil }
         return routed.local
     }
 
     /// The reverse, for a source this Apple TV may or may not have.
-    private static func local(_ id: String?) -> String? {
+    static func local(_ id: String?) -> String? {
         guard let id, let source = id.firstIndex(of: MangaID.delimiter).map({ String(id[..<$0]) }),
-              source == MangaDexProvider.sourceID || source.hasPrefix(MangaExtensions.prefix), id.range(of: MangaID.serverSeparator) == nil else { return nil }
+              isKnown(source), id.range(of: MangaID.serverSeparator) == nil else { return nil }
         return MangaID.qualify(source, id)
     }
 
-    private static func hasSource(_ id: String) -> Bool { MangaID.route(id).map { MangaCatalog.source($0.server) != nil } ?? false }
-
-    // MARK: Removals
-
-    enum List: String { case follow = "f", reading = "r" }
-
-    private static func keys(_ list: List, _ names: [String?]) -> [String] { names.compactMap { $0.map { "\(list.rawValue)|\($0)" } } }
-    private static func names(of mangaID: String) -> [String?] {
-        let series = MangaTracking.shared.series(mangaID)
-        return [shared(mangaID), series.hasPrefix("a:") ? series : nil]
+    /// Sources with the same ids on every device.
+    private static func isKnown(_ source: String) -> Bool {
+        source == MangaDexProvider.sourceID || source == FreeComicsProvider.sourceID || source.hasPrefix(MangaExtensions.prefix)
     }
 
-    /// Remembers that a title was taken off a list, so the iPhone's copy doesn't bring it back.
-    static func noteRemoved(_ mangaID: String, from list: List) {
-        var removals = AppSettings.shared[.mangaRemovals]
-        for key in keys(list, names(of: mangaID)) { removals[key] = milliseconds(Date()) }
-        AppSettings.shared[.mangaRemovals] = trimmed(removals)
-    }
-    static func forgetRemoved(_ mangaID: String, from list: List) {
-        var removals = AppSettings.shared[.mangaRemovals]
-        let before = removals.count
-        for key in keys(list, names(of: mangaID)) { removals[key] = nil }
-        if removals.count != before { AppSettings.shared[.mangaRemovals] = removals }
-    }
-    /// Settings have little room on tvOS.
-    private static func trimmed(_ removals: [String: Double]) -> [String: Double] {
-        let oldest = milliseconds(Date().addingTimeInterval(-90 * 86_400))
-        let kept = removals.filter { $0.value > oldest }
-        guard kept.count > 200 else { return kept }
-        return Dictionary(uniqueKeysWithValues: kept.sorted { $0.value > $1.value }.prefix(200).map { ($0.key, $0.value) })
-    }
-
-    private static func milliseconds(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
+    static func hasSource(_ id: String) -> Bool { MangaID.route(id).map { MangaCatalog.source($0.server) != nil } ?? false }
 
     // MARK: Sync
 
+    /// How much this Apple TV takes at once. An iPhone that doesn't know sends 60 KB.
+    private static let room = 450_000
+
     /// Takes in what the iPhone has and answers with the result. Whatever happened last wins, so it doesn't matter how
     /// often or in which order devices ask.
-    static func sync(_ body: [String: Any]) -> [String: Any] {
-        let library = MangaLibraryStore.shared, tracking = MangaTracking.shared
-        let now = milliseconds(Date())
-
-        var removals = AppSettings.shared[.mangaRemovals]
-        for (key, at) in (body["removed"] as? [String: Any] ?? [:]).prefix(400) where key.count <= 300 && (key.hasPrefix("f|") || key.hasPrefix("r|")) {
-            guard let at = RemoteServer.number(at) else { continue }
-            removals[key] = max(removals[key] ?? 0, min(at, now))
+    static func sync(_ body: LinkValue) -> LinkValue {
+        let shelf = MangaShelf.shared, now = MangaShelf.now
+        var removals = shelf.removals
+        for (key, at) in (body["removed"]?.object ?? [:]).prefix(2000) where key.count <= 300 && (key.hasPrefix("f|") || key.hasPrefix("r|")) {
+            if let at = at.number { removals.note(key, at: min(at, now)) }
         }
-        removals = trimmed(removals)
-        func isRemoved(_ list: List, _ names: [String?], at: Double) -> Bool { keys(list, names).contains { (removals[$0] ?? -1) >= at } }
-
-        var history = library.history.filter { !isRemoved(.reading, names(of: $0.id), at: milliseconds($0.updatedAt)) }
-        var follows = library.follows.filter { !isRemoved(.follow, names(of: $0.id), at: $0.followedAt.map(milliseconds) ?? 0) }
-        var read: [(mangaID: String, chapterID: String)] = []
-
-        for raw in (body["reading"] as? [Any] ?? []).prefix(readingLimit) {
-            guard let item = Item(raw), let chapter = item.reading else { continue }
-            let at = min(item.at, now)
-            guard !isRemoved(.reading, item.names, at: at) else { continue }
-            let held = history.firstIndex { item.isSame($0.id) }
-            // Half a second either way is the same moment, rounded.
-            if let held, milliseconds(history[held].updatedAt) + 500 >= at { continue }
-            guard let id = item.place(hasChapter: chapter.id != nil) else { continue }
-            if let al = item.anilistID { tracking.adopt(al, malID: item.malID, title: item.title, for: id) }
-            let entry = MangaProgressEntry(id: id, title: item.title, cover: item.cover ?? held.flatMap { history[$0].cover },
-                                           chapterID: local(chapter.id) ?? "", chapterNumber: chapter.number, chapterLabel: chapter.label,
-                                           page: chapter.page, totalPages: chapter.pages, updatedAt: Date(timeIntervalSince1970: at / 1000),
-                                           completed: chapter.isDone)
-            if let held { history.remove(at: held) }
-            history.append(entry)
-            if chapter.isDone, !entry.chapterID.isEmpty { read.append((id, entry.chapterID)) }
-            if item.anilistID != nil, let number = chapter.number.flatMap(Double.init) {
-                tracking.noteRead(chapter.isDone ? Int(number) : Int(number) - 1, series: tracking.series(id))
-            }
+        func titles(_ key: String, _ count: Int) -> [LibraryTitle] {
+            (body[key]?.array ?? []).prefix(count).compactMap { LibraryTitle($0, at: $0["at"]?.number ?? 0) }
         }
-        for raw in (body["follows"] as? [Any] ?? []).prefix(followLimit) {
-            guard let item = Item(raw) else { continue }
-            let at = min(item.at, now)
-            guard !isRemoved(.follow, item.names, at: at), !follows.contains(where: { item.isSame($0.id) }), let id = item.place(hasChapter: true) else { continue }
-            if let al = item.anilistID { tracking.adopt(al, malID: item.malID, title: item.title, for: id) }
-            var manga = MangaSummary(id: id, title: item.title, cover: item.cover)
-            manga.anilistID = item.anilistID
-            manga.malID = item.malID
-            manga.followedAt = Date(timeIntervalSince1970: at / 1000)
-            follows.append(manga)
+        if shelf.takeIn(reading: titles("reading", 400), follows: titles("follows", 1500), removals: removals, now: now) { CloudSync.shared.changedLibrary() }
+        func told(_ list: LibraryTitle.List, _ count: Int) -> LinkValue {
+            .array(shelf.told(list).prefix(count).map { .object(($0.value(list).object ?? [:]).merging(["at": .number($0.at)]) { $1 }) })
         }
-        if removals != AppSettings.shared[.mangaRemovals] { AppSettings.shared[.mangaRemovals] = removals }
-        library.adopt(history: history, follows: follows, read: read)
-
-        return [
-            "reading": library.history.compactMap { entry -> [String: Any]? in
-                guard var out = describe(entry.id, title: entry.title, cover: entry.cover, at: entry.updatedAt) else { return nil }
-                out["chapterId"] = shared(entry.chapterID)
-                out["chapter"] = entry.chapterNumber
-                out["label"] = entry.chapterLabel
-                out["page"] = entry.page
-                out["pages"] = entry.totalPages
-                out["done"] = entry.completed
-                return out
-            },
-            "follows": library.follows.compactMap { describe($0.id, title: $0.title, cover: $0.cover, at: $0.followedAt ?? Date(timeIntervalSince1970: 0)) },
-            "removed": removals,
-            "extensions": extensionIDs,
-        ]
-    }
-
-    private static func describe(_ id: String, title: String, cover: URL?, at: Date) -> [String: Any]? {
-        let link = MangaTracking.shared.links[id], series = MangaTracking.shared.series(id)
-        let anilistID = series.hasPrefix("a:") ? Int(series.dropFirst(2)) : nil, known = shared(id)
-        guard known != nil || anilistID != nil else { return nil }
-        var out: [String: Any] = ["title": title, "at": milliseconds(at)]
-        out["id"] = known
-        out["al"] = anilistID
-        out["mal"] = link?.malID
-        // Suwayomi covers come from the viewer's own server and can carry its password.
-        out["cover"] = cover.flatMap { known != nil || id.hasPrefix("anilist-") ? $0.absoluteString : nil }
-        return out
+        return .object(["reading": told(.reading, 400), "follows": told(.follow, 1500), "removed": .object(shelf.removals.times.mapValues { .number($0) }),
+                        "extensions": .array(extensionIDs.map { .string($0) }), "takes": .number(Double(room))])
     }
 
     /// One title as the iPhone sends it.
@@ -174,19 +85,6 @@ enum RemoteManga {
             }
         }
 
-        var names: [String?] { [id, anilistID.map { "a:\($0)" }] }
-
-        func isSame(_ mangaID: String) -> Bool {
-            if let id, RemoteManga.shared(mangaID) == id { return true }
-            return anilistID.map { MangaTracking.shared.series(mangaID) == "a:\($0)" } ?? false
-        }
-
-        /// The id to keep the title under here: its own when this Apple TV has the source, else its AniList entry, whose
-        /// page finds it in the sources there are.
-        func place(hasChapter: Bool) -> String? {
-            if hasChapter, let id = RemoteManga.local(id), RemoteManga.hasSource(id) { return id }
-            return anilistID.map { "anilist-\($0)" }
-        }
     }
 
     // MARK: Reading here

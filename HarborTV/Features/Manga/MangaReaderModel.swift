@@ -43,7 +43,14 @@ final class MangaReaderModel {
 
     private(set) var mode: MangaReaderMode { didSet { modeChanged(from: oldValue) } }
     /// Switching direction in a manhwa or manhua is for this reading only: they read left to right, unlike the usual setting.
-    var rtl: Bool { didSet { if !MangaLayout.readsLeftToRight(manga.id) { AppSettings.shared[.mangaReaderRTL] = rtl } } }
+    /// A comic keeps its own, and starts left to right.
+    var rtl: Bool {
+        didSet {
+            if isComic { Comics.setDirection(rightToLeft: rtl, for: manga.id) }
+            else if !MangaLayout.readsLeftToRight(manga.id) { AppSettings.shared[.mangaReaderRTL] = rtl }
+        }
+    }
+    let isComic: Bool
     var autoNext: Bool { didSet { AppSettings.shared[.mangaAutoNextChapter] = autoNext } }
     /// Cut the blank border off pages.
     var crop: Bool { didSet { AppSettings.shared[.mangaCropMargins] = crop; remeasure() } }
@@ -76,8 +83,12 @@ final class MangaReaderModel {
         chapters = session.chapters
         chapterIndex = session.chapters.firstIndex { $0.id == session.chapterID } ?? 0
         let settings = AppSettings.shared
-        mode = MangaLayout.mode(for: session.manga.id)
-        rtl = settings[.mangaReaderRTL] && !MangaLayout.readsLeftToRight(session.manga.id)
+        let id = session.manga.id, comic = Comics.isComic(id)
+        // A server that holds both can't say which a title is, so what it was opened as is remembered.
+        if comic, Comics.holds(session.manga.sourceID) == .both, settings[.comicDirections][id] == nil { Comics.setDirection(rightToLeft: false, for: id) }
+        isComic = comic
+        mode = MangaLayout.mode(for: id)
+        rtl = comic ? Comics.readsRightToLeft(id) : settings[.mangaReaderRTL] && !MangaLayout.readsLeftToRight(id)
         autoNext = settings[.mangaAutoNextChapter]
         singleCover = settings[.mangaSingleCover]
         crop = settings[.mangaCropMargins]
@@ -113,7 +124,7 @@ final class MangaReaderModel {
             do {
                 let refs = try await MangaCatalog.pages(chapter: chapter.id)
                 guard !Task.isCancelled, let self else { return }
-                guard !refs.isEmpty else { self.phase = .failed("This chapter has no pages. Its source may have removed it."); return }
+                guard !refs.isEmpty else { self.phase = .failed(Comics.words("This chapter has no pages. Its source may have removed it.", self.isComic)); return }
                 self.pages = refs
                 self.phase = .ready
                 self.land(landing, chapter: chapter)
@@ -181,7 +192,7 @@ final class MangaReaderModel {
         phase = .loading
         do {
             let list = try await MangaCatalog.chapters(other.id).filter { $0.externalURL == nil }
-            guard !list.isEmpty else { throw MangaError.server("That source lists no chapters for this title.") }
+            guard !list.isEmpty else { throw MangaError.server(Comics.words("That source lists no chapters for this title.", isComic)) }
             let same = number.flatMap { n in list.firstIndex { $0.sortNumber == n } }
             let near = number.flatMap { n in list.firstIndex { ($0.sortNumber ?? -1) > n } }
             manga = other
@@ -256,7 +267,7 @@ final class MangaReaderModel {
 
     func jump(to bookmark: MangaBookmark) {
         guard let index = chapters.firstIndex(where: { $0.id == bookmark.chapterId })
-            ?? chapters.firstIndex(where: { $0.number != nil && $0.number == bookmark.chapterNumber }) else { return flash("This source does not have that chapter") }
+            ?? chapters.firstIndex(where: { $0.number != nil && $0.number == bookmark.chapterNumber }) else { return flash(Comics.words("This source does not have that chapter", isComic)) }
         open(index, landing: .page(bookmark.page, of: bookmark.totalPages))
     }
 
@@ -306,7 +317,7 @@ final class MangaReaderModel {
     /// unmeasured page stays alone.
     var spreads: [[Int]] {
         var groups: [[Int]] = []
-        let smart = AppSettings.shared[.mangaSmartSpreads]
+        let smart = isComic || AppSettings.shared[.mangaSmartSpreads]
         func solo(_ i: Int) -> Bool { smart && !((aspects[i] ?? 0) > 0.95) }
         var i = 0
         while i < pages.count {
@@ -409,12 +420,12 @@ final class MangaReaderModel {
     }
 
     private func chapterEnd() {
-        guard hasNextChapter else { flash("Last chapter. You are caught up"); return }
+        guard hasNextChapter else { flash(Comics.words("Last chapter. You are caught up", isComic)); return }
         if autoNext || armedForNextChapter {
             openNextChapter()
         } else {
             armedForNextChapter = true
-            flash("End of chapter. Press again for \(chapters[chapterIndex + 1].shortLabel)")
+            flash(Comics.words("End of chapter. Press again for ", isComic) + Comics.words(chapters[chapterIndex + 1].shortLabel, isComic && chapters[chapterIndex + 1].number != nil))
         }
     }
 

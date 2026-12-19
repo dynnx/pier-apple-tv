@@ -88,17 +88,17 @@ struct MangaReaderView: View {
             LoadingView(caption: model.chapter?.label)
         case .failed(let message) where Studio.on:
             VStack(spacing: 0) {
-                StudioEmpty(symbol: "exclamationmark.triangle", title: "Couldn't open this chapter", message: message)
-                Text("Press Select for the reader menu to retry or pick another chapter.").font(.studio(Studio.metaSize)).foregroundStyle(theme.inkMuted)
+                StudioEmpty(symbol: "exclamationmark.triangle", title: Comics.words("Couldn't open this chapter", model.isComic), message: message)
+                Text(Comics.words("Press Select for the reader menu to retry or pick another chapter.", model.isComic)).font(.studio(Studio.metaSize)).foregroundStyle(theme.inkMuted)
             }
             .frame(width: size.width, height: size.height)
             .background(theme.canvas)
         case .failed(let message):
             VStack(spacing: 18) {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 64, weight: .light)).foregroundStyle(theme.inkSubtle)
-                Text("Couldn't open this chapter").font(.harborRowTitle).foregroundStyle(theme.ink)
+                Text(Comics.words("Couldn't open this chapter", model.isComic)).font(.harborRowTitle).foregroundStyle(theme.ink)
                 Text(message).font(.harborBody).foregroundStyle(theme.inkMuted).multilineTextAlignment(.center).frame(maxWidth: 900)
-                Text("Press Select for the reader menu to retry or pick another chapter.").font(.harborCaption).foregroundStyle(theme.inkSubtle)
+                Text(Comics.words("Press Select for the reader menu to retry or pick another chapter.", model.isComic)).font(.harborCaption).foregroundStyle(theme.inkSubtle)
             }
         case .ready:
             if model.mode == .strip { MangaStripPages(model: model, size: size) } else { spread(size) }

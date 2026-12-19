@@ -118,6 +118,8 @@ struct OwnServerForm: View {
                 .buttonStyle(HarborButtonStyle(.primary))
                 .disabled(work == nil && !isReady)
                 .padding(.top, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
             if let outcome { SettingsOutcomeLine(outcome: outcome) }
             SettingsNote(note)
         }

@@ -48,7 +48,7 @@ struct MangaChapterList<Language: View>: View {
         let shown = rows
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 20) {
-                Text("Chapters").font(.harborRowTitle).foregroundStyle(theme.ink)
+                Text(Comics.words("Chapters", Comics.isComic(manga.id))).font(.harborRowTitle).foregroundStyle(theme.ink)
                 Text("\(library.readCount(in: manga.id, of: chapters)) of \(chapters.count) read").font(.harborCaption).foregroundStyle(theme.readingQuiet)
                 Spacer()
                 language
@@ -56,12 +56,12 @@ struct MangaChapterList<Language: View>: View {
             }
             .focusSection()
             if searching {
-                TextField("Chapter number or name", text: $query).autocorrectionDisabled().frame(maxWidth: 700)
+                TextField(Comics.words("Chapter number or name", Comics.isComic(manga.id)), text: $query).autocorrectionDisabled().frame(maxWidth: 700)
             } else if isLong, !unreadOnly {
                 parts
             }
             if shown.isEmpty {
-                Text(searching ? "No chapter matches." : "Nothing left to read here.")
+                Text(searching ? Comics.words("No chapter matches.", Comics.isComic(manga.id)) : "Nothing left to read here.")
                     .font(.harborBody).foregroundStyle(theme.inkMuted).frame(maxWidth: .infinity).padding(.vertical, 40)
             }
             LazyVStack(spacing: 10) { ForEach(shown) { row($0, isNew: news.contains($0.id)) } }
@@ -272,13 +272,16 @@ struct OfficialMangaLinks: View {
 
 /// Titles with chapters that came out since the last look.
 struct MangaUpdatesRail: View {
+    var title = "New chapters"
+    /// Only manga or only comics; nil for both.
+    var side: ReadingSide? = nil
     var onFocus: ((MangaSummary) -> Void)? = nil
     @Environment(\.navigate) private var navigate
 
     var body: some View {
-        let updates = MangaUpdates.shared, items = updates.unread
+        let updates = MangaUpdates.shared, fits = side.map(Comics.sorter), items = updates.unread.filter { fits?($0.id) ?? true }
         if !items.isEmpty {
-            CardRow(title: "New chapters", subtitle: updates.checkedAt.map { "Checked " + $0.formatted(.relative(presentation: .named)) },
+            CardRow(title: Comics.words(title, side == .comics), subtitle: updates.checkedAt.map { "Checked " + $0.formatted(.relative(presentation: .named)) },
                     items: Array(items.prefix(30)), id: \.id) { update in
                 MangaCoverCard(manga: update.manga, badge: !Studio.cardLabels ? nil : update.chapters.count == 1 ? "New" : "\(update.chapters.count) new",
                                caption: caption(update),
@@ -291,6 +294,6 @@ struct MangaUpdatesRail: View {
 
     /// How many are new, unless the label on the cover says it.
     private func caption(_ update: MangaUpdates.Update) -> String? {
-        !Studio.cardLabels && update.chapters.count > 1 ? "\(update.chapters.count) new chapters" : update.chapters.last?.shortLabel
+        !Studio.cardLabels && update.chapters.count > 1 ? Comics.words("\(update.chapters.count) new chapters", Comics.isComic(update.id)) : update.chapters.last.map { Comics.words($0.shortLabel, $0.number != nil && Comics.isComic(update.id)) }
     }
 }

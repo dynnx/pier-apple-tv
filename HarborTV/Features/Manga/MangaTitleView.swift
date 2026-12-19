@@ -4,6 +4,8 @@ import SwiftUI
 /// Opens from a catalogue entry (and finds it in the sources) or from a title already in one.
 struct MangaTitleView: View {
     private let start: MangaSummary?
+    /// Comics have no page on AniList: what the source says is all there is.
+    private let isComic: Bool
     /// AniList's entry for the title.
     @State private var listing: AniListEntry?
     /// The title in the source being read from.
@@ -29,12 +31,14 @@ struct MangaTitleView: View {
 
     init(manga: MangaSummary) {
         start = manga
+        isComic = Comics.isComic(manga.id)
         // A title followed from the catalogue belongs to no source yet.
         _picked = State(initialValue: manga.sourceID.isEmpty || MangaOrder.isShuffled(manga.sourceID) ? nil : manga)
     }
 
     init(entry: AniListEntry) {
         start = nil
+        isComic = false
         _listing = State(initialValue: entry)
         _picked = State(initialValue: MangaTracking.shared.known(entry.id).first { !MangaOrder.isShuffled($0.sourceID) })
     }
@@ -68,14 +72,17 @@ struct MangaTitleView: View {
         return out
     }
 
-    private var sourceIDs: [String] { MangaCatalog.sources.map(\.id) }
+    private var side: ReadingSide { isComic ? .comics : .manga }
+    private var sourceIDs: [String] { Comics.sources(side).map(\.id) }
     private var resume: MangaLibraryStore.Resume? { picked == nil ? nil : library.resumePoint(for: manga.id, in: chapters) }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 40) {
                 header
-                if Studio.on {
+                if isComic {
+                    EmptyView()
+                } else if Studio.on {
                     StudioTabs(options: [(Tab.chapters, "Chapters"), (Tab.about, "About")], selection: $tab)
                 } else {
                     HStack(spacing: 16) {
@@ -88,7 +95,8 @@ struct MangaTitleView: View {
                 }
                 switch tab {
                 case .chapters:
-                    MangaSourcesSection(model: sources, picked: picked?.sourceID, title: current.title, pick: pick)
+                    // With one source there is nothing to choose.
+                    if !isComic || sources.rows.count > 1 { MangaSourcesSection(model: sources, picked: picked?.sourceID, title: current.title, side: side, pick: pick) }
                     if picked != nil { chapterSection }
                 case .about:
                     MangaAboutSection(listing: listing, extras: extras, failed: extrasFailed) { Task { await loadExtras() } }
@@ -101,7 +109,7 @@ struct MangaTitleView: View {
         .task(id: picked?.id) { await load() }
         .task(id: sourceIDs) { await findSources() }
         .task(id: listing?.id) { await loadExtras() }
-        .task(id: current.title) { if info == nil, !current.title.isEmpty { info = await MangaCatalog.catalogueInfo(for: current.title) } }
+        .task(id: current.title) { if !isComic, info == nil, !current.title.isEmpty { info = await MangaCatalog.catalogueInfo(for: current.title) } }
         .onChange(of: tracking.links[manga.id]) { _, link in
             // Matched to another title by hand: the page is about that one now.
             guard start != nil, let picked, link?.chosen == true, link?.anilistID != listing?.id else { return }
@@ -123,7 +131,7 @@ struct MangaTitleView: View {
                 if let alt = shown.altTitle, alt != shown.title {
                     Text(alt).font(.harborLabel).foregroundStyle(theme.readingQuiet).lineLimit(1)
                 }
-                MangaFactsLine(manga: plain(shown), extra: chapters.isEmpty ? [] : ["\(chapters.count) chapter\(chapters.count == 1 ? "" : "s")"])
+                MangaFactsLine(manga: plain(shown), extra: chapters.isEmpty ? [] : ["\(chapters.count) \(isComic ? "issue" : "chapter")\(chapters.count == 1 ? "" : "s")"])
                 if !shown.genres.isEmpty {
                     Text(shown.genres.prefix(8).joined(separator: Studio.on ? ", " : "  ·  ")).font(.harborCaption).foregroundStyle(Studio.on ? theme.inkMuted : theme.accent).lineLimit(2)
                 }
@@ -166,14 +174,14 @@ struct MangaTitleView: View {
                 .buttonStyle(HarborButtonStyle(.primary))
                 .focused($focus, equals: .primary)
             if Studio.on {
-                StudioIconButton(symbol: followed.isEmpty ? "heart" : "heart.fill", label: followed.isEmpty ? "Follow" : "Following", action: toggleFollow)
+                StudioIconButton(symbol: followed.isEmpty ? "heart" : "heart.fill", label: followTitle, action: toggleFollow)
             } else {
                 Button(action: toggleFollow) {
-                    Label(followed.isEmpty ? "Follow" : "Following", systemImage: followed.isEmpty ? "heart" : "heart.fill")
+                    Label(followTitle, systemImage: followed.isEmpty ? "heart" : "heart.fill")
                 }
                 .buttonStyle(HarborButtonStyle(.secondary))
             }
-            if AniListService.shared.isConnected, listing != nil || picked != nil {
+            if !isComic, AniListService.shared.isConnected, listing != nil || picked != nil {
                 let mine = myEntry
                 Button(action: openAniList) {
                     Label(mine?.status == nil ? "Add to AniList" : "AniList · \(mine?.progressText ?? "")", systemImage: mine?.status?.symbol ?? "plus.circle").lineLimit(1)
@@ -192,13 +200,19 @@ struct MangaTitleView: View {
         .focusSection()
     }
 
+    private var followTitle: String { followed.isEmpty ? (isComic ? "Save" : "Follow") : (isComic ? "Saved" : "Following") }
     private var hasNoSource: Bool { picked == nil && (sourceIDs.isEmpty || (sources.isSettled && !sources.rows.isEmpty)) }
 
     private var primaryTitle: String {
-        if let resume { return resume.title }
+        if let resume {
+            let title = Comics.words(resume.title, isComic && resume.chapter.number != nil)
+            // Some comics have file names for issue names, longer than the row.
+            if title.count > 56 { return resume.page > 0 ? "Continue · page \(resume.page + 1)" : "Start reading" }
+            return title
+        }
         if hasNoSource { return sourceIDs.isEmpty ? "Add a source" : "Search by another name" }
         if picked == nil { return "Finding sources…" }
-        return isLoading ? "Loading chapters…" : "No chapters"
+        return Comics.words(isLoading ? "Loading chapters…" : "No chapters", isComic)
     }
     private var primarySymbol: String {
         if hasNoSource { return sourceIDs.isEmpty ? "plus" : "magnifyingglass" }
@@ -206,14 +220,14 @@ struct MangaTitleView: View {
     }
 
     private var note: String? {
-        let parts = [resume?.gap, resume?.chapter.externalSite.map { "This chapter is only on \($0)." }].compactMap { $0 }
+        let parts = [resume?.gap, resume?.chapter.externalSite.map { Comics.words("This chapter is only on", isComic) + " \($0)." }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     private func startOrContinue() {
         if let resume { return open(resume.chapter, page: resume.page) }
         guard hasNoSource else { return }
-        navigate(sourceIDs.isEmpty ? .mangaSources : .mangaByName(current.title))
+        navigate(sourceIDs.isEmpty ? .mangaSources : .mangaByName(current.title, side: side))
     }
 
     // MARK: Following
@@ -221,7 +235,7 @@ struct MangaTitleView: View {
     /// The same series may be followed from another source, or from the catalogue.
     private var followed: [MangaSummary] {
         library.follows.filter { follow in
-            follow.id == manga.id || (listing.map { follow.anilistID == $0.id || tracking.links[follow.id]?.anilistID == $0.id } ?? false)
+            follow.id == manga.id || (listing.map { tracking.anilistID(follow.id) == $0.id } ?? false)
         }
     }
 
@@ -258,13 +272,13 @@ struct MangaTitleView: View {
         if !chapters.isEmpty {
             chapterList
         } else if isLoading, Studio.on {
-            ReadingRowsSkeleton().accessibilityElement().accessibilityLabel("Loading chapters")
+            ReadingRowsSkeleton().accessibilityElement().accessibilityLabel(Comics.words("Loading chapters", isComic))
         } else if isLoading {
-            LoadingView(caption: "Loading chapters").frame(height: 260)
+            LoadingView(caption: Comics.words("Loading chapters", isComic)).frame(height: 260)
         } else {
             let here = MangaLanguage.name(MangaCatalog.language(for: manga.id))
-            StatusView(symbol: error == nil ? "list.bullet" : "exclamationmark.triangle", title: error == nil ? "No chapters" : "Couldn't load chapters",
-                       message: error ?? (languages.isEmpty ? "The source lists no chapters for this title." : "Nothing here in \(here). Try another language."),
+            StatusView(symbol: error == nil ? "list.bullet" : "exclamationmark.triangle", title: Comics.words(error == nil ? "No chapters" : "Couldn't load chapters", isComic),
+                       message: error ?? (languages.isEmpty ? Comics.words("The source lists no chapters for this title.", isComic) : "Nothing here in \(here). Try another language."),
                        actionTitle: "Try again") { Task { await refresh() } }
             if !languages.isEmpty { languageMenu.frame(maxWidth: .infinity) }
         }
@@ -305,7 +319,7 @@ struct MangaTitleView: View {
     private func open(_ chapter: MangaChapter, page: Int?) {
         if let url = chapter.externalURL {
             let site = chapter.externalSite ?? "the publisher's site"
-            navigate(.webLink(chapter.label, "This chapter is only on \(site). Scan this with your phone to read it there.", url: url))
+            navigate(.webLink(chapter.label, Comics.words("This chapter is only on", isComic) + " \(site). Scan this with your phone to read it there.", url: url))
             return
         }
         guard picked != nil else { return }
@@ -319,13 +333,13 @@ struct MangaTitleView: View {
     private func findSources(refresh: Bool = false) async {
         // Coming back to the page: everything was already asked.
         if !refresh, !sources.rows.isEmpty, sources.isSettled, sources.rows.map(\.id) == sourceIDs { return }
-        if listing == nil, let start { listing = await tracking.listing(for: start) }
+        if !isComic, listing == nil, let start { listing = await tracking.listing(for: start) }
         guard !Task.isCancelled else { return }
         let names = current
         let subject = listing ?? AniListEntry(id: 0, kind: .manga, title: names.title, altTitles: names.altTitles ?? [])
         guard !subject.title.isEmpty else { return }
         let known = ((picked ?? start).flatMap { $0.sourceID.isEmpty ? nil : [$0] } ?? []) + (listing.map { tracking.known($0.id) } ?? [])
-        async let asking: Void = sources.load(subject, known: known, refresh: refresh)
+        async let asking: Void = sources.load(subject, known: known, side: side, refresh: refresh)
         // Slow sources shouldn't hold up reading: a moment after the first answer is enough to compare.
         while picked == nil, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(150))
@@ -386,7 +400,7 @@ struct MangaTitleView: View {
         }
         isLoading = false
         if let found = await facts, picked?.id == manga.id { detail = found }
-        if AniListService.shared.isConnected || MALService.shared.isConnected { await tracking.link(current) }
+        if !isComic, AniListService.shared.isConnected || MALService.shared.isConnected { await tracking.link(current) }
     }
 }
 
@@ -395,6 +409,7 @@ struct MangaSourcesSection: View {
     let model: MangaSourcesModel
     let picked: String?
     let title: String
+    var side = ReadingSide.manga
     let pick: (MangaSummary) -> Void
     @Environment(\.navigate) private var navigate
     @Environment(\.theme) private var theme
@@ -406,10 +421,10 @@ struct MangaSourcesSection: View {
                 if !model.isSettled { ProgressView() }
                 Spacer()
                 if Studio.on {
-                    Button { navigate(.mangaByName(title)) } label: { Label("Search by another name", systemImage: "magnifyingglass") }.buttonStyle(.studio(size: .small))
+                    Button { navigate(.mangaByName(title, side: side)) } label: { Label("Search by another name", systemImage: "magnifyingglass") }.buttonStyle(.studio(size: .small))
                     Button { navigate(.mangaSources) } label: { Label("Add sources", systemImage: "plus") }.buttonStyle(.studio(size: .small))
                 } else {
-                    Chip(title: "Search by another name", symbol: "magnifyingglass") { navigate(.mangaByName(title)) }
+                    Chip(title: "Search by another name", symbol: "magnifyingglass") { navigate(.mangaByName(title, side: side)) }
                     Chip(title: "Add sources", symbol: "plus") { navigate(.mangaSources) }
                 }
             }

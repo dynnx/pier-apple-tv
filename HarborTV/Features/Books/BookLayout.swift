@@ -21,6 +21,8 @@ final class BookLayout: @unchecked Sendable {
     let length: Int
     private let sections: [NSAttributedString]
     private let setters: [CTFramesetter]
+    /// Where each section begins, in letters from the start of the part.
+    private let sectionStarts: [Int]
     private let blockStarts: [Int]
     private let anchors: [String: Int]
     private let size: CGSize
@@ -30,7 +32,7 @@ final class BookLayout: @unchecked Sendable {
     init(_ document: BookDocument, style: Style) {
         size = CGSize(width: style.width, height: style.height)
         anchors = document.anchors
-        var pages: [Page] = [], starts: [Int] = [], blockStarts: [Int] = []
+        var pages: [Page] = [], starts: [Int] = [], blockStarts: [Int] = [], sectionStarts: [Int] = []
         var sections: [NSAttributedString] = [], setters: [CTFramesetter] = []
         var offset = 0
         var text = NSMutableAttributedString()
@@ -48,6 +50,7 @@ final class BookLayout: @unchecked Sendable {
                 starts.append(start + range.location)
             }
             sections.append(whole)
+            sectionStarts.append(start)
             setters.append(setter)
         }
 
@@ -68,6 +71,7 @@ final class BookLayout: @unchecked Sendable {
         flush()
         self.pages = pages
         self.starts = starts
+        self.sectionStarts = sectionStarts
         self.blockStarts = blockStarts
         self.sections = sections
         self.setters = setters
@@ -86,16 +90,67 @@ final class BookLayout: @unchecked Sendable {
     }
     func fraction(of page: Int) -> Double { starts.indices.contains(page) ? Double(starts[page]) / Double(length) : 0 }
 
+    /// The page a letter is on.
+    func page(letter: Int) -> Int { max(0, (starts.firstIndex { $0 > letter } ?? starts.count) - 1) }
+
+    /// What is to be read aloud from a letter on, sentence by sentence. Of a sentence that began before it, the rest.
+    func sentences(from letter: Int) -> [BookSentence] {
+        var out: [BookSentence] = []
+        for (index, section) in sections.enumerated() {
+            let start = sectionStarts[index], text = section.string as NSString
+            guard start + text.length > letter else { continue }
+            text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .bySentences) { _, range, enclosing, _ in
+                let skipped = max(0, letter - start - range.location)
+                guard skipped < range.length else { return }
+                let range = NSRange(location: range.location + skipped, length: range.length - skipped)
+                let sentence = text.substring(with: range)
+                // The line between two scenes has nothing to say.
+                guard sentence.rangeOfCharacter(from: .alphanumerics) != nil else { return }
+                let end = NSMaxRange(enclosing)
+                let breaks = end >= text.length || "\n\u{2029}".contains(text.substring(with: NSRange(location: end - 1, length: 1)))
+                out.append(BookSentence(text: sentence, range: NSRange(location: start + range.location, length: range.length), endsParagraph: breaks))
+            }
+        }
+        return out
+    }
+    var language: String? { BookNarrator.language(of: sections.max { $0.length < $1.length }?.string ?? "") }
+
+    /// The boxes around the lines of a stretch of text, from the page's top left corner.
+    func boxes(_ letters: NSRange, on page: Int) -> [CGRect] {
+        guard pages.indices.contains(page), case .text(let section, let range) = pages[page] else { return [] }
+        let wanted = NSIntersectionRange(NSRange(location: letters.location - sectionStarts[section], length: letters.length), range)
+        guard wanted.length > 0 else { return [] }
+        let frame = frame(section, range)
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(), &origins)
+        return zip(lines, origins).compactMap { line, origin in
+            let held = CTLineGetStringRange(line)
+            let part = NSIntersectionRange(wanted, NSRange(location: held.location, length: held.length))
+            guard part.length > 0 else { return nil }
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil) - CTLineGetTrailingWhitespaceWidth(line)
+            let a = CTLineGetOffsetForStringIndex(line, part.location, nil), b = CTLineGetOffsetForStringIndex(line, NSMaxRange(part), nil)
+            let left = min(a, b), right = min(max(a, b), CGFloat(width))
+            guard right > left else { return nil }
+            return CGRect(x: origin.x + left, y: size.height - origin.y - ascent, width: right - left, height: ascent + descent)
+        }
+    }
+
     /// The words of a page, for VoiceOver.
     func words(on page: Int) -> String {
         guard pages.indices.contains(page), case .text(let section, let range) = pages[page] else { return "" }
         return (sections[section].string as NSString).substring(with: range)
     }
 
+    private func frame(_ section: Int, _ range: NSRange) -> CTFrame {
+        CTFramesetterCreateFrame(setters[section], CFRange(location: range.location, length: range.length), CGPath(rect: CGRect(origin: .zero, size: size), transform: nil), nil)
+    }
+
     /// Draws a page with its top left corner at the origin.
     func draw(_ page: Int, in context: CGContext) {
         guard pages.indices.contains(page), case .text(let section, let range) = pages[page] else { return }
-        let frame = CTFramesetterCreateFrame(setters[section], CFRange(location: range.location, length: range.length), CGPath(rect: CGRect(origin: .zero, size: size), transform: nil), nil)
+        let frame = frame(section, range)
         context.saveGState()
         context.textMatrix = .identity
         context.translateBy(x: 0, y: size.height)
